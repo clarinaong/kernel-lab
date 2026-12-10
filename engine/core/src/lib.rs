@@ -1,0 +1,3 @@
+//! Browser-independent scheduling and page replacement core for KernelLab.
+
+#![forbid(unsafe_code)]
