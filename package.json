@@ -16,6 +16,11 @@
     "typecheck": "npm run typecheck --workspace web",
     "build": "npm run build --workspace web",
     "preview": "npm run preview --workspace web",
+    "check:rust:format": "cargo fmt --all -- --check",
+    "check:rust:lint": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "test:rust": "cargo test --workspace --locked",
+    "build:rust": "cargo build --workspace --locked",
+    "check:rust": "npm run check:rust:format && npm run check:rust:lint && npm run test:rust && npm run build:rust",
     "lint": "eslint web eslint.config.mjs prettier.config.mjs --max-warnings 0",
     "format:check": "prettier --check \"web/**/*.{js,jsx,ts,tsx,mjs,cjs,json,css,html}\" package.json eslint.config.mjs prettier.config.mjs",
     "format": "prettier --write \"web/**/*.{js,jsx,ts,tsx,mjs,cjs,json,css,html}\" package.json eslint.config.mjs prettier.config.mjs"
