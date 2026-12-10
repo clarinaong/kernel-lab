@@ -11,6 +11,8 @@ pub use crate::scheduling::MAX_SAFE_INTEGER;
 /// Page replacement policy, serialized as an object such as `{"type":"fifo"}`.
 /// All variants reject additional fields and carry no policy-specific options.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(rename = "MemoryAlgorithm"))]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Algorithm {
     /// First in, first out.
@@ -25,6 +27,7 @@ pub enum Algorithm {
 
 /// Inputs to a future page replacement simulation, with reference order preserved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryWorkload {
     /// Replacement policy and its tagged serialization representation.
@@ -40,6 +43,8 @@ pub struct MemoryWorkload {
 
 /// A semantic validation issue, following the CPU input error structure.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(rename = "MemoryValidationError"))]
 pub struct ValidationError {
     /// RFC 6901 JSON Pointer to the serialized field, including a reference index.
     pub field: String,
@@ -49,6 +54,8 @@ pub struct ValidationError {
 
 /// Reasons page replacement inputs are semantically invalid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(rename = "MemoryValidationCode"))]
 pub enum ValidationCode {
     /// Frame count is zero.
     MustBePositive,

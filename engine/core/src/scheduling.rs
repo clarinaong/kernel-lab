@@ -13,6 +13,7 @@ pub const MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
 
 /// One process, retaining its identifier exactly as supplied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProcessInput {
     /// Nonblank identifier, unique by exact string equality within the workload.
@@ -29,6 +30,8 @@ pub struct ProcessInput {
 /// Empty struct variants also reject unknown fields. SJF is non-preemptive;
 /// SRTF denotes shortest remaining time first. This type defines inputs only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(rename = "SchedulingAlgorithm"))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -54,12 +57,14 @@ pub enum Algorithm {
         time_quantums: Vec<u64>,
         /// Positive ticks between boosts, at most [`MAX_SAFE_INTEGER`].
         /// `None` disables boosts and serializes as `null`; omission also means `None`.
+        #[cfg_attr(feature = "typescript", ts(optional = nullable))]
         priority_boost_interval: Option<u64>,
     },
 }
 
 /// A CPU workload. An empty process list is valid and input order is preserved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CpuWorkload {
     /// Processes in input order, retained for future deterministic tie-breaking.
@@ -72,6 +77,8 @@ pub struct CpuWorkload {
 
 /// A semantic validation issue addressed by an RFC 6901 JSON Pointer.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(rename = "SchedulingValidationError"))]
 pub struct ValidationError {
     /// Serialized field path; `/processes` identifies the total CPU burst constraint.
     pub field: String,
@@ -81,6 +88,8 @@ pub struct ValidationError {
 
 /// Reasons a workload is semantically invalid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(rename = "SchedulingValidationCode"))]
 pub enum ValidationCode {
     /// Identifier is empty or contains only Unicode whitespace.
     BlankIdentifier,

@@ -16,6 +16,8 @@
     "typecheck": "npm run typecheck --workspace web",
     "build": "npm run build --workspace web",
     "preview": "npm run preview --workspace web",
+    "types:generate": "cargo run --locked --package kernellab-typegen -- generate",
+    "types:check": "cargo run --locked --package kernellab-typegen -- check",
     "check:rust:format": "cargo fmt --all -- --check",
     "check:rust:lint": "cargo clippy --workspace --all-targets --locked -- -D warnings",
     "test:rust": "cargo test --workspace --locked",
