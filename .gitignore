@@ -16,3 +16,8 @@ build/
 *.cmd
 Module.symvers
 modules.order
+
+# Frontend dependencies and build artifacts
+node_modules/
+/web/dist/
+*.tsbuildinfo
