@@ -6,6 +6,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::scheduling::{MAX_SAFE_INTEGER, ProcessInput, ValidationError, validate_processes};
 
+mod presets;
+pub use presets::{
+    CPU_PRESET_VERSION, CpuPreset, CpuPresetConfig, GeneratedCpuPreset, generate_cpu_preset,
+};
+
 /// Allocation limit for generation, independent of scheduler performance guarantees.
 pub const MAX_GENERATED_PROCESSES: u64 = 10_000;
 
@@ -89,34 +94,61 @@ impl std::fmt::Display for CpuGenerationError {
 
 impl std::error::Error for CpuGenerationError {}
 
+fn check_generation_value(
+    errors: &mut Vec<CpuGenerationValidationError>,
+    field: &str,
+    value: u64,
+    positive: bool,
+) {
+    use CpuGenerationValidationCode as Code;
+    let code = if positive && value == 0 {
+        Some(Code::MustBePositive)
+    } else if value > MAX_SAFE_INTEGER {
+        Some(Code::ExceedsMaxSafeInteger)
+    } else if field == "/processCount" && value > MAX_GENERATED_PROCESSES {
+        Some(Code::ExceedsProcessLimit)
+    } else {
+        None
+    };
+    if let Some(code) = code {
+        errors.push(CpuGenerationValidationError {
+            field: field.into(),
+            code,
+        });
+    }
+}
+
+fn validate_seed_and_count(seed: u64, count: u64) -> Vec<CpuGenerationValidationError> {
+    let mut errors = Vec::new();
+    check_generation_value(&mut errors, "/seed", seed, false);
+    check_generation_value(&mut errors, "/processCount", count, false);
+    errors
+}
+
+// Shared seed expansion and draw encoding for uniform and preset generation.
+fn seeded_draws(seed: u64) -> impl FnMut() -> u64 {
+    let mut key = [0_u8; 32];
+    key[..8].copy_from_slice(&seed.to_le_bytes());
+    let mut rng = ChaCha8Rng::from_seed(key);
+    move || {
+        let low = u64::from(rng.next_u32());
+        let high = u64::from(rng.next_u32());
+        low | (high << 32)
+    }
+}
+
 impl CpuGenerationConfig {
     /// Collects issues in seed/count/arrival/minimum/maximum/range order, even for
     /// zero processes. Excessive counts are rejected before process allocation.
     pub fn validate(&self) -> Result<(), Vec<CpuGenerationValidationError>> {
         use CpuGenerationValidationCode as Code;
-        let mut errors = Vec::new();
+        let mut errors = validate_seed_and_count(self.seed, self.process_count);
         for (field, value, positive) in [
-            ("/seed", self.seed, false),
-            ("/processCount", self.process_count, false),
             ("/maxArrivalTime", self.max_arrival_time, false),
             ("/minCpuBurst", self.min_cpu_burst, true),
             ("/maxCpuBurst", self.max_cpu_burst, true),
         ] {
-            let code = if positive && value == 0 {
-                Some(Code::MustBePositive)
-            } else if value > MAX_SAFE_INTEGER {
-                Some(Code::ExceedsMaxSafeInteger)
-            } else if field == "/processCount" && value > MAX_GENERATED_PROCESSES {
-                Some(Code::ExceedsProcessLimit)
-            } else {
-                None
-            };
-            if let Some(code) = code {
-                errors.push(CpuGenerationValidationError {
-                    field: field.into(),
-                    code,
-                });
-            }
+            check_generation_value(&mut errors, field, value, positive);
         }
         if self.max_cpu_burst < self.min_cpu_burst {
             errors.push(CpuGenerationValidationError {
@@ -164,14 +196,7 @@ pub fn generate_cpu(
     config
         .validate()
         .map_err(|errors| CpuGenerationError::InvalidConfiguration { errors })?;
-    let mut seed = [0_u8; 32];
-    seed[..8].copy_from_slice(&config.seed.to_le_bytes());
-    let mut rng = ChaCha8Rng::from_seed(seed);
-    let mut next = || {
-        let low = u64::from(rng.next_u32());
-        let high = u64::from(rng.next_u32());
-        low | (high << 32)
-    };
+    let mut next = seeded_draws(config.seed);
     let mut processes = Vec::with_capacity(config.process_count as usize);
     for index in 0..config.process_count {
         let arrival_time = sample_inclusive(&mut next, 0, config.max_arrival_time);

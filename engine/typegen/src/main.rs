@@ -45,6 +45,9 @@ fn declarations() -> String {
     append::<workloads::CpuGenerationValidationCode>(&mut output, &config);
     append::<workloads::CpuGenerationValidationError>(&mut output, &config);
     append::<workloads::CpuGenerationError>(&mut output, &config);
+    append::<workloads::CpuPreset>(&mut output, &config);
+    append::<workloads::CpuPresetConfig>(&mut output, &config);
+    append::<workloads::GeneratedCpuPreset>(&mut output, &config);
     append::<memory::Algorithm>(&mut output, &config);
     append::<memory::MemoryWorkload>(&mut output, &config);
     append::<memory::ValidationCode>(&mut output, &config);
@@ -243,6 +246,9 @@ mod tests {
             "CpuGenerationValidationCode",
             "CpuGenerationValidationError",
             "CpuGenerationError",
+            "CpuPreset",
+            "CpuPresetConfig",
+            "GeneratedCpuPreset",
         ] {
             assert!(output.contains(&format!("export type {name}")));
         }
@@ -254,9 +260,22 @@ mod tests {
             "maxCpuBurst: number",
             "generatorVersion: string",
             "config: CpuGenerationConfig",
+            "config: CpuPresetConfig",
+            "preset: CpuPreset",
+            "presetVersion: string",
             "processes: Array<ProcessInput>",
         ] {
             assert!(output.contains(field));
+        }
+        for preset in [
+            workloads::CpuPreset::CpuBoundBatch,
+            workloads::CpuPreset::MixedBurstLengths,
+            workloads::CpuPreset::ShortJobHeavy,
+            workloads::CpuPreset::LongJobHeavy,
+            workloads::CpuPreset::BurstyArrivals,
+        ] {
+            let tag = serde_json::to_string(&preset).unwrap();
+            assert!(workloads::CpuPreset::decl(&config).contains(&tag));
         }
         assert!(output.contains("code: CpuGenerationValidationCode"));
         assert!(output.contains("\"type\": \"invalidConfiguration\""));

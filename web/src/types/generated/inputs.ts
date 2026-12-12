@@ -308,6 +308,34 @@ export type CpuGenerationValidationError = { field: string, code: CpuGenerationV
 export type CpuGenerationError = { "type": "invalidConfiguration", errors: Array<CpuGenerationValidationError>, } | { "type": "invalidProcesses", errors: Array<SchedulingValidationError>, };
 
 /**
+ * Named synthetic CPU-only inputs. No preset models I/O or promises a policy ranking.
+ */
+
+export type CpuPreset = "cpuBoundBatch" | "mixedBurstLengths" | "shortJobHeavy" | "longJobHeavy" | "burstyArrivals";
+
+/**
+ * Algorithm-independent preset request. Unknown fields and identifiers are rejected
+ * during deserialization; call [`Self::validate`] for seed/count constraints.
+ */
+
+export type CpuPresetConfig = { preset: CpuPreset,
+/**
+ * Integer in `[0, MAX_SAFE_INTEGER]`, using the uniform generator's seed rules.
+ */
+seed: number,
+/**
+ * Integer in `[0, 10_000]`; zero and partial final groups are supported.
+ */
+processCount: number, };
+
+/**
+ * Materialized processes with the request and both reproduction versions.
+ * Processes retain generation order and exact identifiers `P1`, `P2`, ... .
+ */
+
+export type GeneratedCpuPreset = { config: CpuPresetConfig, generatorVersion: string, presetVersion: string, processes: Array<ProcessInput>, };
+
+/**
  * Page replacement policy, serialized as an object such as `{"type":"fifo"}`.
  * All variants reject additional fields and carry no policy-specific options.
  */
