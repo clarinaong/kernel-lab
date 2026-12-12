@@ -343,7 +343,7 @@ export type GeneratedCpuPreset = { config: CpuPresetConfig, generatorVersion: st
 export type MemoryAlgorithm = { "type": "fifo", } | { "type": "lru", } | { "type": "optimal", } | { "type": "clock", };
 
 /**
- * Inputs to a future page replacement simulation, with reference order preserved.
+ * Inputs to a page replacement simulation, with reference order preserved.
  */
 
 export type MemoryWorkload = {
@@ -354,7 +354,7 @@ algorithm: MemoryAlgorithm,
 /**
  * Positive number of frames, at most [`MAX_SAFE_INTEGER`].
  * May exceed the number of references or distinct pages. Validation does not
- * allocate these frames; execution resource limits will be defined separately.
+ * allocate these frames; FIFO stores only occupied slots.
  */
 frameCount: number,
 /**
@@ -382,6 +382,52 @@ field: string,
  * Machine-readable reason, with a human-readable [`ValidationCode::message`].
  */
 code: MemoryValidationCode, };
+
+/**
+ * Hit or fault for one reference; a hit never changes FIFO order.
+ */
+
+export type ReferenceOutcome = "hit" | "fault";
+
+/**
+ * One compact frame delta, in original reference order, without a frame snapshot.
+ * Reference indices are zero-based positions, never elapsed CPU time.
+ * On a fault, replace `frame_index` with `page`; on a hit, frames are unchanged.
+ */
+
+export type MemoryEvent = { referenceIndex: number, page: number, outcome: ReferenceOutcome, frameIndex: number,
+/**
+ * `None` serializes as null for hits and faults filling an empty frame.
+ */
+evictedPage: number | null, };
+
+/**
+ * An occupied slot with a stable zero-based index. Page zero is an ordinary page.
+ */
+
+export type OccupiedFrame = { frameIndex: number, page: number, };
+
+/**
+ * Reference counts, not CPU durations. Hits plus faults equals processed references;
+ * an eviction counts only a fault replacing an occupied slot. Rates are hits or
+ * faults divided by processed references, as fractions in [0, 1], or zero if empty.
+ */
+
+export type MemoryMetrics = { processedReferences: number, hits: number, faults: number, evictions: number, hitRate: number, faultRate: number, };
+
+/**
+ * Completed FIFO run, with one event per reference and final occupied slots in
+ * ascending frame-index order. Empty slots are omitted, so storage never scales
+ * with the configured frame count alone. Empty workloads have empty vectors.
+ */
+
+export type MemoryRun = { events: Array<MemoryEvent>, finalFrames: Array<OccupiedFrame>, metrics: MemoryMetrics, };
+
+/**
+ * Structured execution failures; semantic validation precedes policy support checks.
+ */
+
+export type MemoryExecutionError = { "type": "invalidInput", errors: Array<MemoryValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: MemoryAlgorithm, } | { "type": "arithmeticOverflow", } | { "type": "allocationFailed", } | { "type": "inconsistentFrameState", };
 
 /**
  * Validation outcome. Only valid inputs are returned, with optional values normalized.

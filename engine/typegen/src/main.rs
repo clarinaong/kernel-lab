@@ -52,6 +52,12 @@ fn declarations() -> String {
     append::<memory::MemoryWorkload>(&mut output, &config);
     append::<memory::ValidationCode>(&mut output, &config);
     append::<memory::ValidationError>(&mut output, &config);
+    append::<memory::ReferenceOutcome>(&mut output, &config);
+    append::<memory::MemoryEvent>(&mut output, &config);
+    append::<memory::OccupiedFrame>(&mut output, &config);
+    append::<memory::MemoryMetrics>(&mut output, &config);
+    append::<memory::MemoryRun>(&mut output, &config);
+    append::<memory::ExecutionError>(&mut output, &config);
     append::<kernellab_wasm::ValidationResult<scheduling::CpuWorkload, scheduling::ValidationError>>(
         &mut output,
         &config,
@@ -240,6 +246,27 @@ mod tests {
         assert!(output.contains("references: Array<number>"));
         assert!(output.contains("code: SchedulingValidationCode"));
         assert!(output.contains("code: MemoryValidationCode"));
+        for name in [
+            "ReferenceOutcome",
+            "MemoryEvent",
+            "OccupiedFrame",
+            "MemoryMetrics",
+            "MemoryRun",
+            "MemoryExecutionError",
+        ] {
+            assert!(output.contains(&format!("export type {name}")));
+        }
+        for field in [
+            "referenceIndex: number",
+            "frameIndex: number",
+            "evictedPage: number | null",
+            "processedReferences: number",
+            "hitRate: number",
+            "faultRate: number",
+            "finalFrames: Array<OccupiedFrame>",
+        ] {
+            assert!(output.contains(field));
+        }
         for name in [
             "CpuGenerationConfig",
             "GeneratedCpuWorkload",

@@ -2,7 +2,9 @@
 //!
 //! Deserialization rejects unknown fields, unknown policies, and values that are
 //! not unsigned integers. Call [`MemoryWorkload::validate`] afterward for semantic
-//! validation. No replacement behavior or allocation budget is defined here.
+//! validation. [`execute_fifo`] validates inputs and executes FIFO without browser APIs.
+
+use std::collections::{HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -25,7 +27,7 @@ pub enum Algorithm {
     Clock {},
 }
 
-/// Inputs to a future page replacement simulation, with reference order preserved.
+/// Inputs to a page replacement simulation, with reference order preserved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -34,7 +36,7 @@ pub struct MemoryWorkload {
     pub algorithm: Algorithm,
     /// Positive number of frames, at most [`MAX_SAFE_INTEGER`].
     /// May exceed the number of references or distinct pages. Validation does not
-    /// allocate these frames; execution resource limits will be defined separately.
+    /// allocate these frames; FIFO stores only occupied slots.
     pub frame_count: u64,
     /// Ordered page identifiers, each between zero and [`MAX_SAFE_INTEGER`], inclusive.
     /// Empty lists and repeated identifiers are valid; no sorting or deduplication occurs.
@@ -42,7 +44,7 @@ pub struct MemoryWorkload {
 }
 
 /// A semantic validation issue, following the CPU input error structure.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(rename = "MemoryValidationError"))]
 pub struct ValidationError {
@@ -53,7 +55,7 @@ pub struct ValidationError {
 }
 
 /// Reasons page replacement inputs are semantically invalid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(rename = "MemoryValidationCode"))]
 pub enum ValidationCode {
@@ -79,7 +81,7 @@ impl MemoryWorkload {
     /// Errors are ordered by frame count first, then references in input order,
     /// using paths such as `/frameCount` and `/references/2`. Empty reference lists
     /// are valid for every policy. Only the safe-integer range and positive frame
-    /// count are checked; this does not establish future allocation/resource limits.
+    /// count are checked; execution allocation failures are reported separately.
     pub fn validate(&self) -> Result<(), Vec<ValidationError>> {
         let mut errors = Vec::new();
         let frame_code = if self.frame_count == 0 {
@@ -109,4 +111,208 @@ impl MemoryWorkload {
             Err(errors)
         }
     }
+}
+
+/// Hit or fault for one reference; a hit never changes FIFO order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum ReferenceOutcome {
+    Hit,
+    Fault,
+}
+
+/// One compact frame delta, in original reference order, without a frame snapshot.
+/// Reference indices are zero-based positions, never elapsed CPU time.
+/// On a fault, replace `frame_index` with `page`; on a hit, frames are unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryEvent {
+    pub reference_index: u64,
+    pub page: u64,
+    pub outcome: ReferenceOutcome,
+    pub frame_index: u64,
+    /// `None` serializes as null for hits and faults filling an empty frame.
+    pub evicted_page: Option<u64>,
+}
+
+/// An occupied slot with a stable zero-based index. Page zero is an ordinary page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OccupiedFrame {
+    pub frame_index: u64,
+    pub page: u64,
+}
+
+/// Reference counts, not CPU durations. Hits plus faults equals processed references;
+/// an eviction counts only a fault replacing an occupied slot. Rates are hits or
+/// faults divided by processed references, as fractions in [0, 1], or zero if empty.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryMetrics {
+    pub processed_references: u64,
+    pub hits: u64,
+    pub faults: u64,
+    pub evictions: u64,
+    pub hit_rate: f64,
+    pub fault_rate: f64,
+}
+
+/// Completed FIFO run, with one event per reference and final occupied slots in
+/// ascending frame-index order. Empty slots are omitted, so storage never scales
+/// with the configured frame count alone. Empty workloads have empty vectors.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryRun {
+    pub events: Vec<MemoryEvent>,
+    pub final_frames: Vec<OccupiedFrame>,
+    pub metrics: MemoryMetrics,
+}
+
+/// Structured execution failures; semantic validation precedes policy support checks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(rename = "MemoryExecutionError"))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ExecutionError {
+    InvalidInput {
+        errors: Vec<ValidationError>,
+    },
+    UnsupportedAlgorithm {
+        algorithm: Algorithm,
+    },
+    /// A reference count, index, or counter cannot be represented safely.
+    ArithmeticOverflow {},
+    /// Storage for encountered pages or trace events could not be reserved.
+    AllocationFailed {},
+    /// Internal resident-page, slot, and queue bookkeeping disagree.
+    InconsistentFrameState {},
+}
+
+impl std::fmt::Display for ExecutionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidInput { .. } => "Invalid memory workload.",
+            Self::UnsupportedAlgorithm { .. } => {
+                "The selected replacement algorithm is unsupported."
+            }
+            Self::ArithmeticOverflow {} => {
+                "Reference bookkeeping exceeds its supported integer range."
+            }
+            Self::AllocationFailed {} => "Could not allocate memory execution storage.",
+            Self::InconsistentFrameState {} => "Resident frame bookkeeping is inconsistent.",
+        })
+    }
+}
+
+impl std::error::Error for ExecutionError {}
+
+fn increment(value: &mut u64) -> Result<(), ExecutionError> {
+    *value = value
+        .checked_add(1)
+        .filter(|n| *n <= MAX_SAFE_INTEGER)
+        .ok_or(ExecutionError::ArithmeticOverflow {})?;
+    Ok(())
+}
+
+/// Executes FIFO after validation, rejecting other valid policies as unsupported.
+/// Empty frames fill in ascending index order; once full, the earliest loaded
+/// resident page is evicted and its slot reused. Hits do not refresh queue order.
+/// A resident lookup and FIFO queue avoid per-reference frame scans. All storage
+/// grows with encountered pages/references, never with unused configured frames;
+/// frame count stays u64, including on wasm32, with checked index conversions.
+pub fn execute_fifo(workload: &MemoryWorkload) -> Result<MemoryRun, ExecutionError> {
+    workload
+        .validate()
+        .map_err(|errors| ExecutionError::InvalidInput { errors })?;
+    if !matches!(workload.algorithm, Algorithm::Fifo {}) {
+        return Err(ExecutionError::UnsupportedAlgorithm {
+            algorithm: workload.algorithm.clone(),
+        });
+    }
+    let count = u64::try_from(workload.references.len())
+        .ok()
+        .filter(|n| *n <= MAX_SAFE_INTEGER)
+        .ok_or(ExecutionError::ArithmeticOverflow {})?;
+    let mut events = Vec::new();
+    events
+        .try_reserve(workload.references.len())
+        .map_err(|_| ExecutionError::AllocationFailed {})?;
+    let mut frames: Vec<OccupiedFrame> = Vec::new();
+    let mut resident = HashMap::new();
+    let mut fifo = VecDeque::new();
+    let mut metrics = MemoryMetrics::default();
+    for (index, &page) in workload.references.iter().enumerate() {
+        let reference_index =
+            u64::try_from(index).map_err(|_| ExecutionError::ArithmeticOverflow {})?;
+        let (outcome, frame_index, evicted_page) = if let Some(&frame_index) = resident.get(&page) {
+            increment(&mut metrics.hits)?;
+            (ReferenceOutcome::Hit, frame_index, None)
+        } else {
+            increment(&mut metrics.faults)?;
+            let occupied =
+                u64::try_from(frames.len()).map_err(|_| ExecutionError::ArithmeticOverflow {})?;
+            let (frame_index, evicted_page) = if occupied < workload.frame_count {
+                frames
+                    .try_reserve(1)
+                    .map_err(|_| ExecutionError::AllocationFailed {})?;
+                fifo.try_reserve(1)
+                    .map_err(|_| ExecutionError::AllocationFailed {})?;
+                frames.push(OccupiedFrame {
+                    frame_index: occupied,
+                    page,
+                });
+                (occupied, None)
+            } else {
+                let (victim, frame_index) = fifo
+                    .pop_front()
+                    .ok_or(ExecutionError::InconsistentFrameState {})?;
+                if resident.remove(&victim) != Some(frame_index) {
+                    return Err(ExecutionError::InconsistentFrameState {});
+                }
+                let slot = usize::try_from(frame_index)
+                    .map_err(|_| ExecutionError::ArithmeticOverflow {})?;
+                let frame = frames
+                    .get_mut(slot)
+                    .ok_or(ExecutionError::InconsistentFrameState {})?;
+                frame.page = page;
+                increment(&mut metrics.evictions)?;
+                (frame_index, Some(victim))
+            };
+            // Removals can leave hash-table tombstones; reserve before every
+            // insertion so even replacement-driven rehashing reports failure.
+            resident
+                .try_reserve(1)
+                .map_err(|_| ExecutionError::AllocationFailed {})?;
+            resident.insert(page, frame_index);
+            fifo.push_back((page, frame_index));
+            (ReferenceOutcome::Fault, frame_index, evicted_page)
+        };
+        events.push(MemoryEvent {
+            reference_index,
+            page,
+            outcome,
+            frame_index,
+            evicted_page,
+        });
+    }
+    metrics.processed_references = count;
+    if count != 0 {
+        metrics.hit_rate = metrics.hits as f64 / count as f64;
+        metrics.fault_rate = metrics.faults as f64 / count as f64;
+    }
+    Ok(MemoryRun {
+        events,
+        final_frames: frames,
+        metrics,
+    })
 }
