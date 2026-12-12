@@ -1,4 +1,5 @@
 import { createStore } from 'zustand/vanilla';
+import { playbackIntervals, type PlaybackSpeed } from './playback-speed';
 import { eventLabel, inspectionAvailability } from './inspection-state';
 import { formatMetric } from '../components/metric-format';
 import type {
@@ -23,6 +24,8 @@ type CpuState = {
   boundary: number;
   announcement: string;
   playing: boolean;
+  speed: PlaybackSpeed;
+  setSpeed: (speed: PlaybackSpeed) => void;
   play: () => void;
   pause: () => void;
   reset: () => void;
@@ -66,6 +69,28 @@ export function createCpuStore() {
     clearTimeout(timer);
     timer = undefined;
   }
+  function schedulePlayback(get: () => CpuState) {
+    stopTimer();
+    const { completed, speed } = get();
+    const interval = playbackIntervals[speed];
+    const version = playbackVersion;
+    // Presentation delay only: one recorded event per callback, with no
+    // elapsed-time catch-up or inference about simulated time. A fresh timeout
+    // after each advance avoids overlapping work after a delayed callback.
+    function tick() {
+      if (
+        version !== playbackVersion ||
+        get().completed !== completed ||
+        !get().playing
+      )
+        return;
+      timer = undefined;
+      get().step(1, 'playback');
+      if (version === playbackVersion && get().playing)
+        timer = setTimeout(tick, interval);
+    }
+    timer = setTimeout(tick, interval);
+  }
   return createStore<CpuState>()((set, get) => ({
     draft: initialDraft(),
     revision: 0,
@@ -74,30 +99,19 @@ export function createCpuStore() {
     boundary: 0,
     announcement: '',
     playing: false,
+    speed: 1,
+    setSpeed: (speed) => {
+      if (speed === get().speed) return;
+      set({ speed });
+      if (get().playing) schedulePlayback(get);
+    },
     play: () => {
       const { completed, boundary, playing } = get();
       if (playing || inspectionAvailability(completed) !== 'ready') return;
       const count = completed?.result.trace?.events.length ?? 0;
       if (boundary >= count) return;
-      stopTimer();
-      const version = playbackVersion;
       set({ playing: true, announcement: 'Playback started' });
-      // Presentation delay only: one recorded event per callback, with no
-      // elapsed-time catch-up or inference about simulated time. A fresh timeout
-      // after each advance avoids overlapping work after a delayed callback.
-      function tick() {
-        if (
-          version !== playbackVersion ||
-          get().completed !== completed ||
-          !get().playing
-        )
-          return;
-        timer = undefined;
-        get().step(1, 'playback');
-        if (version === playbackVersion && get().playing)
-          timer = setTimeout(tick, 500);
-      }
-      timer = setTimeout(tick, 500);
+      schedulePlayback(get);
     },
     pause: () => {
       stopTimer();

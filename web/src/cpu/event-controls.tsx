@@ -1,12 +1,15 @@
-import { Button } from '../components/controls';
+import { Button, Select } from '../components/controls';
 import { inspectionAvailability } from './inspection-state';
 import type { CompletedRun } from './store';
+import { playbackSpeeds, type PlaybackSpeed } from './playback-speed';
 
 export function CpuEventControls({
   run,
   boundary,
   step,
   playing,
+  speed,
+  setSpeed,
   play,
   pause,
   reset,
@@ -16,6 +19,8 @@ export function CpuEventControls({
   boundary: number;
   step: (direction: -1 | 1) => void;
   playing: boolean;
+  speed: PlaybackSpeed;
+  setSpeed: (speed: PlaybackSpeed) => void;
   play: () => void;
   pause: () => void;
   reset: () => void;
@@ -52,6 +57,25 @@ export function CpuEventControls({
         >
           Next event
         </Button>
+      </div>
+      <div className="max-w-xs">
+        <Select
+          label="Playback speed"
+          value={speed}
+          helpText="Changes event playback speed, not simulated CPU time."
+          onChange={(event) => {
+            const selected = playbackSpeeds.find(
+              (speed) => String(speed) === event.target.value,
+            );
+            if (selected !== undefined) setSpeed(selected);
+          }}
+        >
+          {playbackSpeeds.map((speed) => (
+            <option key={speed} value={speed}>
+              {speed}× speed
+            </option>
+          ))}
+        </Select>
       </div>
       {!available ? (
         <p className="text-label text-secondary">

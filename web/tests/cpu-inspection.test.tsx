@@ -23,6 +23,8 @@ function CpuInspectionPanel({ run }: { run: CompletedRun }) {
         boundary={state.boundary}
         step={state.step}
         playing={state.playing}
+        speed={state.speed}
+        setSpeed={state.setSpeed}
         play={state.play}
         pause={state.pause}
         reset={state.reset}
@@ -55,7 +57,11 @@ beforeEach(() =>
 test('defaults to pre-arrival state and distinguishes successive events at the same timestamp', () => {
   render(<CpuInspectionPanel run={sample()} />);
   expect(screen.getByLabelText('Inspect trace boundary')).toHaveValue('0');
-  expect(screen.getAllByRole('option')).toHaveLength(6);
+  expect(
+    within(screen.getByLabelText('Inspect trace boundary')).getAllByRole(
+      'option',
+    ),
+  ).toHaveLength(6);
   const table = screen.getByRole('table');
   expect(within(table).getAllByText('Not arrived')).toHaveLength(3);
   expect(screen.getByText('CPU idle · no running process')).toBeVisible();
@@ -133,7 +139,9 @@ test('distinguishes missing history, malformed history, summary results, and emp
   ).toBeVisible();
   value.result.trace = null;
   rerender(<CpuInspectionPanel run={{ ...value }} />);
-  expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('combobox', { name: 'Inspect trace boundary' }),
+  ).not.toBeInTheDocument();
   const empty = sample();
   empty.configuration.processes = [];
   empty.result.trace = {
@@ -146,12 +154,18 @@ test('distinguishes missing history, malformed history, summary results, and emp
   };
   rerender(<CpuInspectionPanel run={empty} />);
   expect(screen.getByText('The workload contains no processes.')).toBeVisible();
-  expect(screen.getAllByRole('option')).toHaveLength(1);
+  expect(
+    within(screen.getByLabelText('Inspect trace boundary')).getAllByRole(
+      'option',
+    ),
+  ).toHaveLength(1);
   empty.result.trace.inspection!.changes = [
     sample().result.trace!.inspection!.changes[0],
   ];
   rerender(<CpuInspectionPanel run={{ ...empty }} />);
-  expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('combobox', { name: 'Inspect trace boundary' }),
+  ).not.toBeInTheDocument();
 });
 
 test('keeps native selector choices bounded by Learn rendering limits', () => {
@@ -170,7 +184,9 @@ test('keeps native selector choices bounded by Learn rendering limits', () => {
       name: 'Inspection rendering limit exceeded',
     }),
   ).toBeVisible();
-  expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('combobox', { name: 'Inspect trace boundary' }),
+  ).not.toBeInTheDocument();
 });
 
 test('a new successful run resets selection even when the panel stays mounted', () => {

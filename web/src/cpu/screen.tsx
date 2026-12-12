@@ -272,6 +272,8 @@ export function CpuScreen() {
             boundary={state.boundary}
             step={state.step}
             playing={state.playing}
+            speed={state.speed}
+            setSpeed={state.setSpeed}
             play={state.play}
             pause={state.pause}
             reset={state.reset}

@@ -447,7 +447,17 @@ test('steps through every SRTF event using one cursor, including preemption and 
       navigation.getByText(`Event ${boundary} of ${count}`, { exact: true }),
     ).toBeVisible();
     await expect(announcement).toContainText(`Event ${boundary} of ${count}`);
-    await expect(next).toBeFocused();
+    if (boundary < count) await expect(next).toBeFocused();
+    else {
+      // Native disabled buttons may blur; navigation must not move focus elsewhere.
+      expect(
+        await next.evaluate(
+          (element) =>
+            document.activeElement === element ||
+            document.activeElement === document.body,
+        ),
+      ).toBe(true);
+    }
     if (boundary === 1) {
       await expect(table.getByRole('row').nth(1).getByRole('cell')).toHaveText([
         'Ready',
@@ -487,7 +497,15 @@ test('steps through every SRTF event using one cursor, including preemption and 
     await previous.focus();
     await page.keyboard.press('Enter');
     await expect(selector).toHaveValue(String(boundary));
-    await expect(previous).toBeFocused();
+    if (boundary > 0) await expect(previous).toBeFocused();
+    else
+      expect(
+        await previous.evaluate(
+          (element) =>
+            document.activeElement === element ||
+            document.activeElement === document.body,
+        ),
+      ).toBe(true);
     if (boundary === 2)
       await expect(table.getByRole('row').nth(1).getByRole('cell')).toHaveText([
         'Running',
@@ -594,6 +612,28 @@ for (const theme of ['light', 'dark']) {
       });
       await page.keyboard.press('Space');
       await expect(play).toBeFocused();
+      const speed = page.getByRole('combobox', { name: 'Playback speed' });
+      await expect(speed).toHaveValue('1');
+      await expect(speed).toHaveAccessibleDescription(
+        'Changes event playback speed, not simulated CPU time.',
+      );
+      await speed.focus();
+      await page.keyboard.press('2');
+      await page.keyboard.press('Enter');
+      await expect(speed).toHaveValue('2');
+      await expect(speed).toBeFocused();
+      await reset.click();
+      await expect(speed).toHaveValue('2');
+      await play.click();
+      await expect(pause).toBeVisible();
+      await expect.poll(position).not.toBe('0');
+      await pause.click();
+      await expect(play).toBeFocused();
+      await speed.focus();
+      await page.locator('.module-visualization').screenshot({
+        path: `/private/tmp/kernellab-speed-${theme}-${width}.png`,
+      });
+
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,

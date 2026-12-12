@@ -46,6 +46,7 @@ async function ready() {
   );
   await run();
   expect(cursor()).toHaveValue('0');
+  expect(screen.getByLabelText('Playback speed')).toHaveValue('1');
   expect(vi.getTimerCount()).toBe(0);
   return view;
 }
@@ -83,11 +84,15 @@ test('reset pauses and restores initial state while preserving results, metrics,
   await ready();
   const metrics = screen.getByRole('region', { name: 'Completed-run metrics' });
   const metricsText = metrics.textContent;
+  fireEvent.change(screen.getByLabelText('Playback speed'), {
+    target: { value: '2' },
+  });
   fireEvent.click(button('Play'));
-  advance(1500);
+  advance(750);
   expect(cursor()).toHaveValue('3');
   fireEvent.click(button('Reset'));
   expect(cursor()).toHaveValue('0');
+  expect(screen.getByLabelText('Playback speed')).toHaveValue('2');
   expect(button('Play')).toBeEnabled();
   expect(announcement()).toHaveTextContent('Playback reset. Initial state');
   expect(vi.getTimerCount()).toBe(0);
@@ -164,8 +169,11 @@ test('configuration edits and new runs stop old playback and never autoplay', as
 test('hidden documents pause and require explicit resumption; unmount removes the timer and visibility listener', async () => {
   const remove = vi.spyOn(document, 'removeEventListener');
   const view = await ready();
+  fireEvent.change(screen.getByLabelText('Playback speed'), {
+    target: { value: '4' },
+  });
   fireEvent.click(button('Play'));
-  advance(500);
+  advance(125);
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   fireEvent(document, new Event('visibilitychange'));
   expect(button('Play')).toBeEnabled();
@@ -176,7 +184,7 @@ test('hidden documents pause and require explicit resumption; unmount removes th
   advance(1000);
   expect(cursor()).toHaveValue('1');
   fireEvent.click(button('Play'));
-  advance(500);
+  advance(125);
   expect(cursor()).toHaveValue('2');
   view.unmount();
   expect(vi.getTimerCount()).toBe(0);
@@ -234,4 +242,128 @@ test('repeated Play uses one timer, delayed callbacks advance one event, and old
   expect(store.getState().boundary).toBe(1);
   store.getState().abandon();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each([
+  [0.5, 1000],
+  [1, 500],
+  [2, 250],
+  [4, 125],
+])('speed %s advances one event every %s ms', async (speed, interval) => {
+  await ready();
+  const select = screen.getByRole('combobox', { name: 'Playback speed' });
+  expect(select).toHaveAccessibleDescription(
+    'Changes event playback speed, not simulated CPU time.',
+  );
+  expect(
+    Array.from(
+      select.querySelectorAll('option'),
+      (option) => option.textContent,
+    ),
+  ).toEqual(['0.5× speed', '1× speed', '2× speed', '4× speed']);
+  fireEvent.change(select, { target: { value: String(speed) } });
+  expect(vi.getTimerCount()).toBe(0);
+  fireEvent.click(button('Play'));
+  advance(interval - 1);
+  expect(cursor()).toHaveValue('0');
+  advance(1);
+  expect(cursor()).toHaveValue('1');
+  advance(interval);
+  expect(cursor()).toHaveValue('2');
+  expect(screen.getByText('Inspected time: 0 simulated ticks')).toBeVisible();
+  fireEvent.click(button('Pause'));
+  expect(vi.getTimerCount()).toBe(0);
+  advance(interval * 2);
+  expect(cursor()).toHaveValue('2');
+});
+
+test('changing speed during playback restarts a full interval, preserves position, and does not announce changes', async () => {
+  await ready();
+  const speed = screen.getByLabelText('Playback speed');
+  fireEvent.click(button('Play'));
+  advance(400);
+  fireEvent.change(speed, { target: { value: '2' } });
+  expect(cursor()).toHaveValue('0');
+  expect(button('Pause')).toBeEnabled();
+  expect(vi.getTimerCount()).toBe(1);
+  advance(100); // The canceled 1× timer would have fired here.
+  expect(cursor()).toHaveValue('0');
+  advance(149);
+  expect(cursor()).toHaveValue('0');
+  advance(1);
+  expect(cursor()).toHaveValue('1');
+  fireEvent.change(speed, { target: { value: '4' } });
+  advance(60);
+  fireEvent.change(speed, { target: { value: '0.5' } });
+  advance(65); // The canceled 4× timer must not advance the cursor.
+  expect(cursor()).toHaveValue('1');
+  fireEvent.change(speed, { target: { value: '2' } });
+  fireEvent.change(speed, { target: { value: '4' } });
+  fireEvent.change(speed, { target: { value: '1' } });
+  expect(vi.getTimerCount()).toBe(1);
+  advance(499);
+  expect(cursor()).toHaveValue('1');
+  advance(1);
+  expect(cursor()).toHaveValue('2');
+  expect(announcement()).toHaveTextContent(/^Playback started$/);
+  expect(worker.execute).toHaveBeenCalledTimes(1);
+  fireEvent.click(button('Pause'));
+  fireEvent.change(speed, { target: { value: '0.5' } });
+  expect(vi.getTimerCount()).toBe(0);
+  advance(5000);
+  expect(cursor()).toHaveValue('2');
+});
+
+test('speed remains selected across reset, configuration edits, and runs, but not page visits', async () => {
+  const view = await ready();
+  const speed = screen.getByLabelText('Playback speed');
+  fireEvent.change(speed, { target: { value: '4' } });
+  expect(vi.getTimerCount()).toBe(0);
+  advance(2000);
+  expect(cursor()).toHaveValue('0');
+  fireEvent.click(button('Play'));
+  advance(125);
+  fireEvent.click(button('Reset'));
+  expect(speed).toHaveValue('4');
+  expect(vi.getTimerCount()).toBe(0);
+  await run();
+  expect(speed).toHaveValue('4');
+  expect(vi.getTimerCount()).toBe(0);
+  fireEvent.click(button('Play'));
+  advance(125);
+  expect(cursor()).toHaveValue('1');
+  fireEvent.change(screen.getByLabelText('Context-switch overhead'), {
+    target: { value: '1' },
+  });
+  expect(vi.getTimerCount()).toBe(0);
+  await run();
+  expect(speed).toHaveValue('4');
+  view.unmount();
+  render(<CpuScreen />);
+  expect(screen.getByLabelText('Playback speed')).toHaveValue('1');
+});
+
+test('completion after a speed change stops the timer, and stale callbacks from earlier speeds are ignored', async () => {
+  const store = createCpuStore();
+  await store.getState().run(worker.execute);
+  const before = structuredClone(store.getState().completed);
+  const timeout = vi.spyOn(globalThis, 'setTimeout');
+  store.getState().play();
+  const callback = timeout.mock.calls[0][0];
+  if (typeof callback !== 'function')
+    throw new Error('Expected playback callback');
+  advance(300);
+  store.getState().setSpeed(4);
+  callback();
+  expect(store.getState().boundary).toBe(0);
+  expect(vi.getTimerCount()).toBe(1);
+  advance(125 * 5);
+  expect(store.getState().boundary).toBe(5);
+  expect(store.getState().playing).toBe(false);
+  expect(store.getState().announcement).toBe('Playback completed');
+  expect(vi.getTimerCount()).toBe(0);
+  store.getState().setSpeed(0.5);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(store.getState().completed).toEqual(before);
+  expect(worker.execute).toHaveBeenCalledTimes(1);
 });
