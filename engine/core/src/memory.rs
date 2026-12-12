@@ -4,7 +4,7 @@
 //! not unsigned integers. Call [`MemoryWorkload::validate`] afterward for semantic
 //! validation. [`execute_fifo`] validates inputs and executes FIFO without browser APIs.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -286,6 +286,26 @@ pub fn execute_fifo_with_options(
             algorithm: workload.algorithm.clone(),
         });
     }
+    execute_memory(workload, options)
+}
+
+/// Executes FIFO or LRU with shared frame management, metrics, and trace collection.
+/// LRU orders resident pages by their last reference index; every hit refreshes
+/// recency. The oldest access is evicted in logarithmic time without frame scans.
+/// Events retain every access, allowing recency display without victim selection.
+/// Summary retains only occupied frames and metrics, never reference history.
+pub fn execute_memory(
+    workload: &MemoryWorkload,
+    options: MemoryExecutionOptions,
+) -> Result<MemoryExecutionResult, ExecutionError> {
+    workload
+        .validate()
+        .map_err(|errors| ExecutionError::InvalidInput { errors })?;
+    if !matches!(workload.algorithm, Algorithm::Fifo {} | Algorithm::Lru {}) {
+        return Err(ExecutionError::UnsupportedAlgorithm {
+            algorithm: workload.algorithm.clone(),
+        });
+    }
     let count = u64::try_from(workload.references.len())
         .ok()
         .filter(|n| *n <= MAX_SAFE_INTEGER)
@@ -303,6 +323,9 @@ pub fn execute_fifo_with_options(
     let mut frames: Vec<OccupiedFrame> = Vec::new();
     let mut resident = HashMap::new();
     let mut fifo = VecDeque::new();
+    let lru = matches!(workload.algorithm, Algorithm::Lru {});
+    let mut recency = BTreeSet::new();
+    let mut last_access = HashMap::new();
     let mut metrics = MemoryMetrics::default();
     for (index, &page) in workload.references.iter().enumerate() {
         let reference_index =
@@ -318,17 +341,31 @@ pub fn execute_fifo_with_options(
                 frames
                     .try_reserve(1)
                     .map_err(|_| ExecutionError::AllocationFailed {})?;
-                fifo.try_reserve(1)
-                    .map_err(|_| ExecutionError::AllocationFailed {})?;
+                if !lru {
+                    fifo.try_reserve(1)
+                        .map_err(|_| ExecutionError::AllocationFailed {})?;
+                }
                 frames.push(OccupiedFrame {
                     frame_index: occupied,
                     page,
                 });
                 (occupied, None)
             } else {
-                let (victim, frame_index) = fifo
-                    .pop_front()
-                    .ok_or(ExecutionError::InconsistentFrameState {})?;
+                let (victim, frame_index) = if lru {
+                    let (last, victim) = recency
+                        .pop_first()
+                        .ok_or(ExecutionError::InconsistentFrameState {})?;
+                    if last_access.remove(&victim) != Some(last) {
+                        return Err(ExecutionError::InconsistentFrameState {});
+                    }
+                    let frame = *resident
+                        .get(&victim)
+                        .ok_or(ExecutionError::InconsistentFrameState {})?;
+                    (victim, frame)
+                } else {
+                    fifo.pop_front()
+                        .ok_or(ExecutionError::InconsistentFrameState {})?
+                };
                 if resident.remove(&victim) != Some(frame_index) {
                     return Err(ExecutionError::InconsistentFrameState {});
                 }
@@ -347,9 +384,21 @@ pub fn execute_fifo_with_options(
                 .try_reserve(1)
                 .map_err(|_| ExecutionError::AllocationFailed {})?;
             resident.insert(page, frame_index);
-            fifo.push_back((page, frame_index));
+            if !lru {
+                fifo.push_back((page, frame_index));
+            }
             (ReferenceOutcome::Fault, frame_index, evicted_page)
         };
+        if lru {
+            if let Some(previous) = last_access.remove(&page) {
+                recency.remove(&(previous, page));
+            }
+            last_access
+                .try_reserve(1)
+                .map_err(|_| ExecutionError::AllocationFailed {})?;
+            last_access.insert(page, reference_index);
+            recency.insert((reference_index, page));
+        }
         collect_event(&mut events, || MemoryEvent {
             reference_index,
             page,
