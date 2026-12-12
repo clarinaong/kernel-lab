@@ -1,4 +1,4 @@
-//! JavaScript boundary for validation and bounded CPU execution.
+//! JavaScript boundary for validation and bounded CPU and memory execution.
 
 #![forbid(unsafe_code)]
 
@@ -25,13 +25,15 @@ pub struct MalformedInput {
 
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &str = r#"
-import type { ValidationResult, CpuWorkload, MemoryWorkload, SchedulingValidationError, MemoryValidationError, CpuRunResult } from "../../types/generated/inputs";
+import type { ValidationResult, CpuWorkload, MemoryWorkload, SchedulingValidationError, MemoryValidationError, CpuRunResult, MemoryRunResult } from "../../types/generated/inputs";
 "#;
 
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(typescript_type = "CpuRunResult")]
     pub type CpuExecutionBoundaryResult;
+    #[wasm_bindgen(typescript_type = "MemoryRunResult")]
+    pub type MemoryExecutionBoundaryResult;
     #[wasm_bindgen(typescript_type = "unknown")]
     pub type UnknownInput;
     #[wasm_bindgen(typescript_type = "ValidationResult<CpuWorkload, SchedulingValidationError>")]
@@ -127,5 +129,71 @@ pub fn execute_cpu(input: UnknownInput, options: UnknownInput) -> CpuExecutionBo
     result
         .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
         .expect("CPU result contains only serializable data")
+        .unchecked_into()
+}
+
+/// Expected memory failures use the same boundary convention as CPU execution.
+#[derive(Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum MemoryRunResult {
+    Completed {
+        result: Box<memory::MemoryExecutionResult>,
+    },
+    Failed {
+        error: memory::ExecutionError,
+    },
+    Malformed {
+        error: MalformedInput,
+    },
+}
+
+// Fixed browser budgets, not policy rules or a workload-support promise.
+const MEMORY_BROWSER_LIMITS: memory::MemoryExecutionLimits = memory::MemoryExecutionLimits {
+    processing_steps: 100_000,
+    trace_records: 100_000,
+};
+
+/// Execute the Rust memory engine in the worker and serialize one complete result.
+#[wasm_bindgen(js_name = executeMemory)]
+pub fn execute_memory(input: UnknownInput, options: UnknownInput) -> MemoryExecutionBoundaryResult {
+    let input: JsValue = input.into();
+    // Reject oversized arrays before serde copies the reference list into Rust.
+    // This resource check intentionally precedes shape/semantic validation for
+    // oversized inputs, just as the bounded engine checks before allocations.
+    let oversized = js_sys::Reflect::get(&input, &JsValue::from_str("references"))
+        .ok()
+        .and_then(|references| {
+            references
+                .dyn_ref::<js_sys::Array>()
+                .map(|array| u64::from(array.length()) > MEMORY_BROWSER_LIMITS.processing_steps)
+        })
+        .unwrap_or(false);
+    let result = if oversized {
+        MemoryRunResult::Failed {
+            error: memory::ExecutionError::ExecutionLimitExceeded {},
+        }
+    } else {
+        match decode::<memory::MemoryWorkload>(input).and_then(|workload| {
+            decode::<memory::MemoryExecutionOptions>(options.into())
+                .map(|options| (workload, options))
+        }) {
+            Ok((workload, options)) => {
+                match memory::execute_memory_with_limits(&workload, options, MEMORY_BROWSER_LIMITS)
+                {
+                    Ok(result) => MemoryRunResult::Completed {
+                        result: Box::new(result),
+                    },
+                    Err(error) => MemoryRunResult::Failed { error },
+                }
+            }
+            Err(message) => MemoryRunResult::Malformed {
+                error: MalformedInput { message },
+            },
+        }
+    };
+    result
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .expect("memory result contains only serializable data")
         .unchecked_into()
 }

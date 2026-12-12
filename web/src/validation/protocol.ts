@@ -2,6 +2,8 @@ import type {
   CpuWorkload,
   CpuExecutionOptions,
   CpuRunResult,
+  MemoryRunResult,
+  MemoryExecutionOptions,
   MemoryWorkload,
   SchedulingValidationError,
   MemoryValidationError,
@@ -21,6 +23,12 @@ export type MemoryValidationResult = ValidationResult<
 export type ValidationRequest =
   | {
       id: string;
+      kind: 'executeMemory';
+      input: unknown;
+      options: MemoryExecutionOptions;
+    }
+  | {
+      id: string;
       kind: 'executeCpu';
       input: unknown;
       options: CpuExecutionOptions;
@@ -32,6 +40,12 @@ export type ValidationRequest =
     };
 
 export type ValidationResponse =
+  | {
+      id: string;
+      status: 'success';
+      kind: 'executeMemory';
+      result: MemoryRunResult;
+    }
   | { id: string; status: 'success'; kind: 'executeCpu'; result: CpuRunResult }
   | { id: string; status: 'success'; kind: 'cpu'; result: CpuValidationResult }
   | {

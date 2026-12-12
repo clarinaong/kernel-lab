@@ -566,7 +566,7 @@ export type MemoryExecutionResult = { clock?: ClockState, events: Array<MemoryEv
  * Structured execution failures; semantic validation precedes policy support checks.
  */
 
-export type MemoryExecutionError = { "type": "invalidInput", errors: Array<MemoryValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: MemoryAlgorithm, } | { "type": "arithmeticOverflow", } | { "type": "allocationFailed", } | { "type": "inconsistentFrameState", };
+export type MemoryExecutionError = { "type": "executionLimitExceeded", } | { "type": "invalidInput", errors: Array<MemoryValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: MemoryAlgorithm, } | { "type": "arithmeticOverflow", } | { "type": "allocationFailed", } | { "type": "inconsistentFrameState", };
 
 /**
  * Validation outcome. Only valid inputs are returned, with optional values normalized.
@@ -579,6 +579,12 @@ export type ValidationResult<T, E> = { "status": "valid", input: T, } | { "statu
  */
 
 export type CpuRunResult = { "status": "completed", result: CpuExecutionResult, } | { "status": "failed", error: SchedulingExecutionError, } | { "status": "malformed", error: MalformedInput, };
+
+/**
+ * Expected memory failures use the same boundary convention as CPU execution.
+ */
+
+export type MemoryRunResult = { "status": "completed", result: MemoryExecutionResult, } | { "status": "failed", error: MemoryExecutionError, } | { "status": "malformed", error: MalformedInput, };
 
 /**
  * Deserialization failure; message is diagnostic text, not a stable error code.

@@ -288,3 +288,126 @@ fn finite_trace_exhausts_added_inspection_budget_while_summary_needs_no_history(
     assert_eq!(summary["result"]["finalTime"], 15000);
     assert!(summary["result"]["trace"].is_null());
 }
+
+fn execute_memory(input: &str, options: &str) -> Value {
+    shape(
+        kernellab_wasm::execute_memory(
+            js_sys::eval(input).unwrap().unchecked_into(),
+            js_sys::eval(options).unwrap().unchecked_into(),
+        )
+        .into(),
+    )
+}
+
+#[wasm_bindgen_test]
+fn memory_execution_policies_modes_and_safe_sparse_values() {
+    for (policy, hits, faults, evictions) in [
+        ("fifo", 2, 5, 2),
+        ("lru", 1, 6, 3),
+        ("optimal", 2, 5, 2),
+        ("clock", 2, 5, 2),
+    ] {
+        let input =
+            format!("({{algorithm:{{type:'{policy}'}},frameCount:3,references:[1,2,3,1,4,2,5]}})");
+        let trace = execute_memory(&input, "({outputMode:'trace'})");
+        let summary = execute_memory(&input, "({outputMode:'summary'})");
+        assert_eq!(trace["status"], "completed");
+        assert_eq!(summary["status"], "completed");
+        assert_eq!(trace["result"]["events"].as_array().unwrap().len(), 7);
+        assert!(
+            summary["result"]
+                .as_object()
+                .unwrap()
+                .contains_key("events")
+        );
+        assert!(summary["result"]["events"].is_null());
+        assert_eq!(trace["result"]["metrics"], summary["result"]["metrics"]);
+        assert_eq!(
+            trace["result"]["finalFrames"],
+            summary["result"]["finalFrames"]
+        );
+        assert_eq!(trace["result"]["clock"], summary["result"]["clock"]);
+        assert_eq!(trace["result"]["metrics"]["hits"], hits);
+        assert_eq!(trace["result"]["metrics"]["faults"], faults);
+        assert_eq!(trace["result"]["metrics"]["evictions"], evictions);
+        if policy == "clock" {
+            assert_eq!(
+                trace["result"]["clock"],
+                json!({"hand":0,"referenceBits":[true,false,true]})
+            );
+            assert_eq!(
+                trace["result"]["events"][4]["clock"]["clearedFrames"],
+                json!([0, 1, 2])
+            );
+        } else {
+            assert!(!trace["result"].as_object().unwrap().contains_key("clock"));
+            assert!(
+                !trace["result"]["events"][0]
+                    .as_object()
+                    .unwrap()
+                    .contains_key("clock")
+            );
+        }
+        let sparse = execute_memory(
+            &format!(
+                "({{algorithm:{{type:'{policy}'}},frameCount:9007199254740991,references:[0,9007199254740991,0]}})"
+            ),
+            "({outputMode:'trace'})",
+        );
+        assert_eq!(
+            sparse["result"]["finalFrames"],
+            json!([{"frameIndex":0,"page":0},{"frameIndex":1,"page":9007199254740991_u64}])
+        );
+        assert!(sparse["result"]["events"][0]["evictedPage"].is_null());
+        let empty = execute_memory(
+            &format!(
+                "({{algorithm:{{type:'{policy}'}},frameCount:9007199254740991,references:[]}})"
+            ),
+            "({outputMode:'trace'})",
+        );
+        assert_eq!(empty["result"]["events"], json!([]));
+        assert_eq!(empty["result"]["finalFrames"], json!([]));
+    }
+}
+
+#[wasm_bindgen_test]
+fn memory_execution_errors_and_policy_work_limits_are_structured() {
+    for mode in ["trace", "summary"] {
+        let options = format!("({{outputMode:'{mode}'}})");
+        for input in [
+            "null",
+            "({algorithm:{type:'unknown'},frameCount:1,references:[]})",
+            "({algorithm:{type:'fifo'},frameCount:1,references:['1']})",
+        ] {
+            malformed(execute_memory(input, &options));
+        }
+        malformed(execute_memory(
+            "({algorithm:{type:'fifo'},frameCount:1,references:[]})",
+            "({outputMode:'bad'})",
+        ));
+        assert_eq!(
+            execute_memory(
+                "({algorithm:{type:'fifo'},frameCount:0,references:[]})",
+                &options
+            ),
+            json!({"status":"failed","error":{"type":"invalidInput","errors":[{"field":"/frameCount","code":"MustBePositive"}]}})
+        );
+        for input in [
+            "({algorithm:{type:'fifo'},frameCount:1,references:Array(100001).fill(0)})",
+            "({algorithm:{type:'optimal'},frameCount:1,references:Array(50001).fill(0)})",
+            "({algorithm:{type:'clock'},frameCount:50000,references:Array.from({length:50001},(_,i)=>i)})",
+        ] {
+            assert_eq!(
+                execute_memory(input, &options),
+                json!({"status":"failed","error":{"type":"executionLimitExceeded"}})
+            );
+        }
+        assert_eq!(
+            execute_memory(
+                "({algorithm:{type:'fifo'},frameCount:1,references:[0]})",
+                &options
+            )["status"],
+            "completed"
+        );
+    }
+}

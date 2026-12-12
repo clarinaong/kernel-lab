@@ -241,6 +241,8 @@ fn collect_event(events: &mut Option<Vec<MemoryEvent>>, build: impl FnOnce() -> 
     deny_unknown_fields
 )]
 pub enum ExecutionError {
+    /// Resource budget exhausted; no partial result is returned.
+    ExecutionLimitExceeded {},
     InvalidInput {
         errors: Vec<ValidationError>,
     },
@@ -258,6 +260,7 @@ pub enum ExecutionError {
 impl std::fmt::Display for ExecutionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::ExecutionLimitExceeded {} => "Memory execution budget exceeded.",
             Self::InvalidInput { .. } => "Invalid memory workload.",
             Self::UnsupportedAlgorithm { .. } => {
                 "The selected replacement algorithm is unsupported."
@@ -331,6 +334,62 @@ pub fn execute_memory(
     workload: &MemoryWorkload,
     options: MemoryExecutionOptions,
 ) -> Result<MemoryExecutionResult, ExecutionError> {
+    execute_memory_internal(workload, options, None)
+}
+
+/// Resource caps independent of replacement semantics. A work unit covers one
+/// reference, one additional Optimal preprocessing entry, or one Clock slot
+/// examined (including the final zero bit). Both output modes consume work.
+/// Trace records count reference events and individual cleared-frame indices.
+#[derive(Debug, Clone, Copy)]
+pub struct MemoryExecutionLimits {
+    pub processing_steps: u64,
+    pub trace_records: usize,
+}
+
+impl MemoryExecutionLimits {
+    fn work(&mut self, count: u64) -> Result<(), ExecutionError> {
+        self.processing_steps = self
+            .processing_steps
+            .checked_sub(count)
+            .ok_or(ExecutionError::ExecutionLimitExceeded {})?;
+        Ok(())
+    }
+    fn records(&mut self, count: usize) -> Result<(), ExecutionError> {
+        self.trace_records = self
+            .trace_records
+            .checked_sub(count)
+            .ok_or(ExecutionError::ExecutionLimitExceeded {})?;
+        Ok(())
+    }
+}
+
+/// Bounded execution checks reference and trace sizes before validation/history
+/// allocation. Existing native entry points retain their unlimited behavior.
+pub fn execute_memory_with_limits(
+    workload: &MemoryWorkload,
+    options: MemoryExecutionOptions,
+    limits: MemoryExecutionLimits,
+) -> Result<MemoryExecutionResult, ExecutionError> {
+    execute_memory_internal(workload, options, Some(limits))
+}
+
+fn execute_memory_internal(
+    workload: &MemoryWorkload,
+    options: MemoryExecutionOptions,
+    mut limits: Option<MemoryExecutionLimits>,
+) -> Result<MemoryExecutionResult, ExecutionError> {
+    let reference_count = u64::try_from(workload.references.len())
+        .map_err(|_| ExecutionError::ArithmeticOverflow {})?;
+    if let Some(limits) = &mut limits {
+        limits.work(reference_count)?;
+        if matches!(workload.algorithm, Algorithm::Optimal {}) {
+            limits.work(reference_count)?;
+        }
+        if matches!(options.output_mode, MemoryOutputMode::Trace) {
+            limits.records(workload.references.len())?;
+        }
+    }
     workload
         .validate()
         .map_err(|errors| ExecutionError::InvalidInput { errors })?;
@@ -416,6 +475,9 @@ pub fn execute_memory(
             } else {
                 let (victim, frame_index) = if clock {
                     loop {
+                        if let Some(limits) = &mut limits {
+                            limits.work(1)?;
+                        }
                         let slot = usize::try_from(clock_state.hand)
                             .map_err(|_| ExecutionError::ArithmeticOverflow {})?;
                         let bit = clock_state
@@ -427,6 +489,9 @@ pub fn execute_memory(
                         }
                         *bit = false;
                         if events.is_some() {
+                            if let Some(limits) = &mut limits {
+                                limits.records(1)?;
+                            }
                             cleared_frames
                                 .try_reserve(1)
                                 .map_err(|_| ExecutionError::AllocationFailed {})?;

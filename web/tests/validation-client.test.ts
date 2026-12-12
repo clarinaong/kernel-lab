@@ -341,3 +341,142 @@ test('rejects execution response kind mismatches and postMessage failures', asyn
   ).rejects.toThrow('Cannot clone');
   expect(worker.terminate).not.toHaveBeenCalled();
 });
+
+test('correlates memory execution with CPU and validation replies and keeps expected errors usable', async () => {
+  const memory = client.executeMemory(validMemory.input, {
+    outputMode: 'trace',
+  });
+  const cpu = client.executeCpu(validCpu.input, { outputMode: 'summary' });
+  const validation = client.validateMemoryInput(null);
+  expect(worker.requests[0]).toMatchObject({
+    kind: 'executeMemory',
+    input: validMemory.input,
+    options: { outputMode: 'trace' },
+  });
+  const failure = {
+    status: 'failed',
+    error: { type: 'executionLimitExceeded' },
+  } as const;
+  worker.respond({
+    id: worker.requests[1].id,
+    kind: 'executeCpu',
+    status: 'success',
+    result: failure,
+  });
+  worker.respond({
+    id: worker.requests[2].id,
+    kind: 'memory',
+    status: 'success',
+    result: validMemory,
+  });
+  worker.respond({
+    id: worker.requests[0].id,
+    kind: 'executeMemory',
+    status: 'success',
+    result: failure,
+  });
+  await expect(memory).resolves.toEqual(failure);
+  await expect(cpu).resolves.toEqual(failure);
+  await expect(validation).resolves.toEqual(validMemory);
+  const next = client.executeMemory(validMemory.input, {
+    outputMode: 'summary',
+  });
+  const malformed = {
+    status: 'malformed',
+    error: { message: 'bad input' },
+  } as const;
+  worker.respond({
+    id: worker.requests[3].id,
+    kind: 'executeMemory',
+    status: 'success',
+    result: malformed,
+  });
+  await expect(next).resolves.toEqual(malformed);
+  const completed = client.executeMemory(validMemory.input, {
+    outputMode: 'summary',
+  });
+  const result = {
+    status: 'completed',
+    result: {
+      events: null,
+      finalFrames: [],
+      metrics: {
+        processedReferences: 0,
+        hits: 0,
+        faults: 0,
+        evictions: 0,
+        hitRate: 0,
+        faultRate: 0,
+      },
+    },
+  } as const;
+  worker.respond({
+    id: worker.requests[4].id,
+    kind: 'executeMemory',
+    status: 'success',
+    result: { ...result, result: { ...result.result, finalFrames: [] } },
+  });
+  await expect(completed).resolves.toEqual(result);
+});
+
+test.each(['initialization', 'execution'] as const)(
+  'rejects unexpected memory %s failures',
+  async (phase) => {
+    const promise = client.executeMemory(validMemory.input, {
+      outputMode: 'trace',
+    });
+    const rejection = expect(promise).rejects.toThrow(
+      `${phase} failed: broken`,
+    );
+    worker.respond({
+      id: worker.requests[0].id,
+      status: 'failure',
+      phase,
+      message: 'broken',
+    });
+    await rejection;
+  },
+);
+
+test.each(['error', 'messageerror', 'dispose'])(
+  'memory execution rejects pending and future calls after %s',
+  async (kind) => {
+    const promise = client.executeMemory(validMemory.input, {
+      outputMode: 'summary',
+    });
+    const rejection = expect(promise).rejects.toThrow();
+    if (kind === 'dispose') client.dispose();
+    else
+      worker.dispatchEvent(
+        kind === 'error'
+          ? new ErrorEvent('error', { message: 'crashed' })
+          : new MessageEvent('messageerror'),
+      );
+    await rejection;
+    await expect(
+      client.executeMemory(validMemory.input, { outputMode: 'trace' }),
+    ).rejects.toThrow();
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('memory execution rejects wrong kinds and clone failures without retiring the worker', async () => {
+  const promise = client.executeMemory(validMemory.input, {
+    outputMode: 'summary',
+  });
+  const rejection = expect(promise).rejects.toThrow('wrong response kind');
+  worker.respond({
+    id: worker.requests[0].id,
+    kind: 'memory',
+    status: 'success',
+    result: validMemory,
+  });
+  await rejection;
+  worker.postMessage.mockImplementationOnce(() => {
+    throw new DOMException('Cannot clone', 'DataCloneError');
+  });
+  await expect(
+    client.executeMemory(validMemory.input, { outputMode: 'summary' }),
+  ).rejects.toThrow('Cannot clone');
+  expect(worker.terminate).not.toHaveBeenCalled();
+});

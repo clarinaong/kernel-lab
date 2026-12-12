@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
 function clientEntry(baseURL: string): string {
@@ -514,5 +514,330 @@ test('returns structured execution errors and remains usable after budget exhaus
   expect(outcomes.success).toMatchObject({
     status: 'completed',
     result: { finalTime: 1, trace: null },
+  });
+});
+
+// The same native known cases are checked in engine/core/tests/memory_limits.rs.
+for (const known of [
+  { policy: 'fifo', hits: 2, faults: 5, evictions: 2, pages: [4, 5, 3] },
+  { policy: 'lru', hits: 1, faults: 6, evictions: 3, pages: [5, 4, 2] },
+  { policy: 'optimal', hits: 2, faults: 5, evictions: 2, pages: [5, 2, 3] },
+  { policy: 'clock', hits: 2, faults: 5, evictions: 2, pages: [4, 2, 5] },
+] as const) {
+  test(`executes native memory known case: ${known.policy}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const assetPaths: string[] = [];
+    page.on('response', (response) => {
+      if (/\.(wasm|js)$/.test(new URL(response.url()).pathname)) {
+        expect(response.status()).toBe(200);
+        assetPaths.push(new URL(response.url()).pathname);
+      }
+    });
+    await page.goto('./');
+    const results = await page.evaluate(
+      async ({ url, policy }) => {
+        const {
+          ValidationWorkerClient,
+        }: typeof import('../../src/validation/client') = await import(url);
+        const client = new ValidationWorkerClient();
+        const input = {
+          algorithm: { type: policy },
+          frameCount: 3,
+          references: [1, 2, 3, 1, 4, 2, 5],
+        };
+        try {
+          return await Promise.all([
+            client.executeMemory(input, { outputMode: 'trace' }),
+            client.executeCpu(
+              {
+                algorithm: { type: 'fcfs' },
+                processes: [{ id: 'p', arrivalTime: 0, cpuBurst: 2 }],
+                contextSwitchOverhead: 0,
+              },
+              { outputMode: 'summary' },
+            ),
+            client.validateMemoryInput(input),
+            client.executeMemory(input, { outputMode: 'summary' }),
+            client.validateCpuInput(null),
+          ]);
+        } finally {
+          client.dispose();
+        }
+      },
+      { url: clientEntry(baseURL!), policy: known.policy },
+    );
+    const [trace, cpu, validation, summary, malformed] = results;
+    expect(cpu.status).toBe('completed');
+    expect(validation.status).toBe('valid');
+    expect(malformed.status).toBe('malformed');
+    if (trace.status !== 'completed' || summary.status !== 'completed')
+      throw new Error('Expected completed memory results');
+    expect(trace.result.events).toHaveLength(7);
+    expect(summary.result.events).toBeNull();
+    expect(trace.result.metrics).toEqual({
+      processedReferences: 7,
+      hits: known.hits,
+      faults: known.faults,
+      evictions: known.evictions,
+      hitRate: known.hits / 7,
+      faultRate: known.faults / 7,
+    });
+    expect(summary.result).toEqual({ ...trace.result, events: null });
+    expect(trace.result.finalFrames).toEqual(
+      known.pages.map((page, frameIndex) => ({ frameIndex, page })),
+    );
+    if (known.policy === 'clock') {
+      expect(trace.result.clock).toEqual({
+        hand: 0,
+        referenceBits: [true, false, true],
+      });
+      expect(trace.result.events?.[4].clock).toEqual({
+        handBefore: 0,
+        handAfter: 1,
+        clearedFrames: [0, 1, 2],
+        referenceBit: true,
+      });
+      expect(trace.result.events?.[6].clock).toEqual({
+        handBefore: 1,
+        handAfter: 0,
+        clearedFrames: [1],
+        referenceBit: true,
+      });
+      const bits: boolean[] = [];
+      for (const event of trace.result.events ?? []) {
+        for (const frame of event.clock?.clearedFrames ?? [])
+          bits[frame] = false;
+        bits[event.frameIndex] = event.clock?.referenceBit ?? false;
+      }
+      expect(bits).toEqual(trace.result.clock?.referenceBits);
+    } else {
+      expect(trace.result).not.toHaveProperty('clock');
+      expect(trace.result.events?.[0]).not.toHaveProperty('clock');
+    }
+    if (known.policy === 'optimal') {
+      // Pages 1 and 3 have no future use; lowest frame index wins the tie.
+      expect(trace.result.events?.[4]).toMatchObject({
+        frameIndex: 0,
+        evictedPage: 1,
+      });
+      expect(trace.result.events?.[6]).toMatchObject({
+        frameIndex: 0,
+        evictedPage: 4,
+      });
+    }
+    expect(assetPaths.some((path) => path.endsWith('.wasm'))).toBe(true);
+    expect(assetPaths.some((path) => path.includes('validation.worker-'))).toBe(
+      true,
+    );
+    for (const path of assetPaths)
+      expect(path.startsWith(new URL(baseURL!).pathname)).toBe(true);
+  });
+}
+
+test('memory errors, policy work limits, safe sparse values and empty traces remain usable', async ({
+  page,
+  baseURL,
+}) => {
+  await page.goto('./');
+  const results = await page.evaluate(async (url) => {
+    const {
+      ValidationWorkerClient,
+    }: typeof import('../../src/validation/client') = await import(url);
+    const client = new ValidationWorkerClient();
+    try {
+      const invalid = await client.executeMemory(
+        { algorithm: { type: 'fifo' }, frameCount: 0, references: [] },
+        { outputMode: 'trace' },
+      );
+      const limits = [];
+      for (const outputMode of ['trace', 'summary'] as const) {
+        limits.push(
+          await client.executeMemory(
+            {
+              algorithm: { type: 'fifo' },
+              frameCount: 1,
+              references: Array(100001).fill(0),
+            },
+            { outputMode },
+          ),
+        );
+        limits.push(
+          await client.executeMemory(
+            {
+              algorithm: { type: 'optimal' },
+              frameCount: 1,
+              references: Array(50001).fill(0),
+            },
+            { outputMode },
+          ),
+        );
+        limits.push(
+          await client.executeMemory(
+            {
+              algorithm: { type: 'clock' },
+              frameCount: 50000,
+              references: Array.from({ length: 50001 }, (_, i) => i),
+            },
+            { outputMode },
+          ),
+        );
+      }
+      const sparse = [];
+      for (const type of ['fifo', 'lru', 'optimal', 'clock'] as const) {
+        sparse.push(
+          await client.executeMemory(
+            {
+              algorithm: { type },
+              frameCount: Number.MAX_SAFE_INTEGER,
+              references: [0, Number.MAX_SAFE_INTEGER, 0],
+            },
+            { outputMode: 'trace' },
+          ),
+        );
+        sparse.push(
+          await client.executeMemory(
+            {
+              algorithm: { type },
+              frameCount: Number.MAX_SAFE_INTEGER,
+              references: [],
+            },
+            { outputMode: 'trace' },
+          ),
+        );
+      }
+      return { invalid, limits, sparse };
+    } finally {
+      client.dispose();
+    }
+  }, clientEntry(baseURL!));
+  expect(results.invalid).toEqual({
+    status: 'failed',
+    error: {
+      type: 'invalidInput',
+      errors: [{ field: '/frameCount', code: 'MustBePositive' }],
+    },
+  });
+  for (const result of results.limits)
+    expect(result).toEqual({
+      status: 'failed',
+      error: { type: 'executionLimitExceeded' },
+    });
+  for (const [index, result] of results.sparse.entries()) {
+    if (result.status !== 'completed')
+      throw new Error('Expected memory worker to recover');
+    expect(result.result.finalFrames).toEqual(
+      index % 2
+        ? []
+        : [
+            { frameIndex: 0, page: 0 },
+            { frameIndex: 1, page: Number.MAX_SAFE_INTEGER },
+          ],
+    );
+    expect(result.result.events).toHaveLength(index % 2 ? 0 : 3);
+    expect(result.result.metrics).toMatchObject(
+      index % 2
+        ? { processedReferences: 0, hits: 0, faults: 0, evictions: 0 }
+        : { processedReferences: 3, hits: 1, faults: 2, evictions: 0 },
+    );
+    if (index % 2 === 0) {
+      expect(typeof result.result.events?.[1].page).toBe('number');
+      expect(result.result.events?.[1].evictedPage).toBeNull();
+    }
+  }
+});
+
+test('malformed memory execution is structured data in the actual worker', async ({
+  page,
+  baseURL,
+}) => {
+  const asset = readdirSync(
+    new URL('../../dist/assets/', import.meta.url),
+  ).find(
+    (name) => name.startsWith('validation.worker-') && name.endsWith('.js'),
+  );
+  if (!asset) throw new Error('Expected production worker asset');
+  await page.goto('./');
+  const responses = await page.evaluate(
+    async (url) => {
+      const worker = new Worker(url, { type: 'module' });
+      try {
+        const received = new Map<
+          string,
+          import('../../src/validation/protocol').ValidationResponse
+        >();
+        return await new Promise<
+          import('../../src/validation/protocol').ValidationResponse[]
+        >((resolve, reject) => {
+          worker.addEventListener('error', (event) =>
+            reject(new Error(event.message)),
+          );
+          worker.addEventListener(
+            'message',
+            (
+              event: MessageEvent<
+                import('../../src/validation/protocol').ValidationResponse
+              >,
+            ) => {
+              received.set(event.data.id, event.data);
+              if (received.size === 4)
+                resolve(
+                  ['input', 'shape', 'options', 'valid'].map((id) =>
+                    received.get(id)!,
+                  ),
+                );
+            },
+          );
+          const input = {
+            algorithm: { type: 'fifo' },
+            frameCount: 1,
+            references: [0],
+          };
+          worker.postMessage({
+            id: 'input',
+            kind: 'executeMemory',
+            input: null,
+            options: { outputMode: 'trace' },
+          });
+          worker.postMessage({
+            id: 'shape',
+            kind: 'executeMemory',
+            input: { ...input, references: ['bad'] },
+            options: { outputMode: 'trace' },
+          });
+          worker.postMessage({
+            id: 'options',
+            kind: 'executeMemory',
+            input,
+            options: { outputMode: 'unknown' },
+          });
+          worker.postMessage({
+            id: 'valid',
+            kind: 'executeMemory',
+            input,
+            options: { outputMode: 'trace' },
+          });
+        });
+      } finally {
+        worker.terminate();
+      }
+    },
+    new URL(`assets/${asset}`, baseURL!).href,
+  );
+  for (const response of responses.slice(0, 3))
+    expect(response).toMatchObject({
+      status: 'success',
+      kind: 'executeMemory',
+      result: { status: 'malformed', error: { message: expect.any(String) } },
+    });
+  expect(responses[3]).toMatchObject({
+    id: 'valid',
+    status: 'success',
+    kind: 'executeMemory',
+    result: {
+      status: 'completed',
+      result: { finalFrames: [{ frameIndex: 0, page: 0 }] },
+    },
   });
 });

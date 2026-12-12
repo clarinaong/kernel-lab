@@ -1,5 +1,6 @@
 import init, {
   executeCpu,
+  executeMemory,
   validateCpuInput,
   validateMemoryInput,
 } from '../generated/wasm/kernellab_wasm';
@@ -36,6 +37,13 @@ async function validate(request: ValidationRequest) {
         kind: request.kind,
         status: 'success',
         result: executeCpu(request.input, request.options),
+      });
+    } else if (request.kind === 'executeMemory') {
+      reply({
+        id: request.id,
+        kind: request.kind,
+        status: 'success',
+        result: executeMemory(request.input, request.options),
       });
     } else if (request.kind === 'cpu') {
       reply({

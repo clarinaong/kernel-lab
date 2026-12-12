@@ -2,6 +2,9 @@ import type {
   CpuExecutionOptions,
   CpuRunResult,
   CpuWorkload,
+  MemoryWorkload,
+  MemoryExecutionOptions,
+  MemoryRunResult,
 } from '../types/generated/inputs';
 import type {
   CpuValidationResult,
@@ -11,6 +14,7 @@ import type {
 } from './protocol';
 
 type Pending = (
+  | { kind: 'executeMemory'; resolve: (result: MemoryRunResult) => void }
   | { kind: 'executeCpu'; resolve: (result: CpuRunResult) => void }
   | { kind: 'cpu'; resolve: (result: CpuValidationResult) => void }
   | { kind: 'memory'; resolve: (result: MemoryValidationResult) => void }
@@ -55,6 +59,15 @@ export class ValidationWorkerClient {
     });
   }
 
+  executeMemory(
+    input: MemoryWorkload,
+    options: MemoryExecutionOptions,
+  ): Promise<MemoryRunResult> {
+    return new Promise((resolve, reject) => {
+      this.send({ kind: 'executeMemory', resolve, reject }, input, options);
+    });
+  }
+
   dispose(): void {
     this.stop(new Error('Validation worker has been disposed.'));
   }
@@ -62,7 +75,7 @@ export class ValidationWorkerClient {
   private send(
     pending: Pending,
     input: unknown,
-    options?: CpuExecutionOptions,
+    options?: CpuExecutionOptions | MemoryExecutionOptions,
   ): void {
     if (this.stopped) {
       pending.reject(this.stopped);
@@ -70,9 +83,13 @@ export class ValidationWorkerClient {
     }
     const id = crypto.randomUUID();
     let request: ValidationRequest;
-    if (pending.kind === 'executeCpu') {
+    if (pending.kind === 'executeCpu' || pending.kind === 'executeMemory') {
       if (!options) {
-        pending.reject(new Error('CPU execution options are required.'));
+        pending.reject(
+          new Error(
+            `${pending.kind === 'executeCpu' ? 'CPU' : 'Memory'} execution options are required.`,
+          ),
+        );
         return;
       }
       request = { id, kind: pending.kind, input, options };
@@ -102,6 +119,11 @@ export class ValidationWorkerClient {
     } else if (
       pending.kind === 'executeCpu' &&
       response.kind === 'executeCpu'
+    ) {
+      pending.resolve(response.result);
+    } else if (
+      pending.kind === 'executeMemory' &&
+      response.kind === 'executeMemory'
     ) {
       pending.resolve(response.result);
     } else if (pending.kind === 'cpu' && response.kind === 'cpu') {
