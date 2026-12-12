@@ -84,6 +84,44 @@ for (const theme of ['light', 'dark']) {
       await expect(
         results.getByText('All time values are simulated ticks.'),
       ).toBeVisible();
+      const chart = page.getByRole('img', { name: 'CPU execution timeline' });
+      await expect(chart).toBeVisible();
+      await expect(chart.locator(':scope > g > rect')).toHaveCount(3);
+      await expect(chart.locator('[tabindex]')).toHaveCount(0);
+      const disclosure = page.getByText('View timeline data', { exact: true });
+      await disclosure.focus();
+      await page.keyboard.press('Enter');
+      const intervalTable = page.getByRole('table', {
+        name: 'CPU timeline intervals (simulated ticks, [start, end))',
+        exact: true,
+      });
+      await expect(intervalTable).toBeVisible();
+      for (const [index, values] of [
+        ['Execution', 'P1', '0', '5', '5'],
+        ['Execution', 'P2', '5', '7', '2'],
+        ['Execution', 'P3', '7', '8', '1'],
+      ].entries())
+        await expect(
+          intervalTable
+            .getByRole('row')
+            .nth(index + 1)
+            .getByRole('cell'),
+        ).toHaveText(values);
+      await disclosure.click();
+      await expect(intervalTable).toHaveCount(0);
+      const viewport = page.getByRole('region', {
+        name: 'Scrollable CPU timeline',
+      });
+      if (width === 375) {
+        await viewport.focus();
+        await page.keyboard.press('ArrowRight');
+        await expect
+          .poll(() => viewport.evaluate((element) => element.scrollLeft))
+          .toBeGreaterThan(0);
+        await viewport.evaluate((element) => {
+          element.scrollLeft = 0;
+        });
+      }
       expect(workers).toHaveLength(1);
       expect(wasm).toEqual([200]);
       expect(errors).toEqual([]);
@@ -98,6 +136,9 @@ for (const theme of ['light', 'dark']) {
       });
       await page.getByLabel('Context-switch overhead').fill('1');
       await expect(page.getByRole('table')).toHaveCount(0);
+      await expect(
+        page.getByRole('img', { name: 'CPU execution timeline' }),
+      ).toHaveCount(0);
       await expect(
         page.getByRole('heading', { name: 'Ready to run' }),
       ).toBeVisible();
@@ -131,4 +172,137 @@ test('Rust semantic errors are associated with controls and empty workloads exec
   await page.getByRole('button', { name: 'Run simulation' }).click();
   await expect(page.getByText('No processes were submitted.')).toBeVisible();
   await expect(page.getByText('Not available', { exact: true })).toHaveCount(9);
+});
+
+for (const scenario of [
+  {
+    name: 'idle and switching',
+    policy: 'fcfs',
+    single: false,
+    rows: [
+      ['Idle', 'Not applicable', '0', '2', '2'],
+      ['Execution', 'P1', '2', '5', '3'],
+      ['Context switch', 'Not applicable', '5', '6', '1'],
+      ['Execution', 'P2', '6', '8', '2'],
+    ],
+  },
+  {
+    name: 'SRTF preemption',
+    policy: 'srtf',
+    single: false,
+    rows: [
+      ['Execution', 'P1', '0', '1', '1'],
+      ['Execution', 'P2', '1', '3', '2'],
+      ['Execution', 'P3', '3', '4', '1'],
+      ['Execution', 'P1', '4', '8', '4'],
+    ],
+  },
+  {
+    name: 'consecutive Round Robin slices',
+    policy: 'roundRobin',
+    single: true,
+    rows: [
+      ['Execution', 'P1', '0', '2', '2'],
+      ['Execution', 'P1', '2', '4', '2'],
+      ['Execution', 'P1', '4', '5', '1'],
+    ],
+  },
+]) {
+  test(`timeline reflects Rust ${scenario.name}`, async ({ page }) => {
+    await page.goto('./#/cpu');
+    await page.getByLabel('Scheduling algorithm').selectOption(scenario.policy);
+    if (scenario.single) {
+      await page
+        .getByRole('button', { name: 'Remove process 3', exact: true })
+        .click();
+      await page
+        .getByRole('button', { name: 'Remove process 2', exact: true })
+        .click();
+    }
+    if (scenario.name === 'idle and switching') {
+      await page
+        .getByRole('button', { name: 'Remove process 3', exact: true })
+        .click();
+      const first = page.getByRole('group', { name: 'Process 1', exact: true });
+      await first.getByLabel('Arrival time').fill('2');
+      await first.getByLabel('CPU burst').fill('3');
+      await page
+        .getByRole('group', { name: 'Process 2', exact: true })
+        .getByLabel('Arrival time')
+        .fill('3');
+      await page.getByLabel('Context-switch overhead').fill('1');
+    }
+    await page.getByRole('button', { name: 'Run simulation' }).click();
+    const chart = page.getByRole('img', { name: 'CPU execution timeline' });
+    await expect(chart).toBeVisible();
+    await expect(chart.locator(':scope > g > rect')).toHaveCount(
+      scenario.rows.length,
+    );
+    await page.getByText('View timeline data', { exact: true }).click();
+    const table = page.getByRole('table', {
+      name: 'CPU timeline intervals (simulated ticks, [start, end))',
+      exact: true,
+    });
+    await expect(table.getByRole('row')).toHaveCount(scenario.rows.length + 1);
+    for (const [index, values] of scenario.rows.entries())
+      await expect(
+        table
+          .getByRole('row')
+          .nth(index + 1)
+          .getByRole('cell'),
+      ).toHaveText(values);
+    await page.getByText('View timeline data', { exact: true }).click();
+    if (scenario.name === 'idle and switching') {
+      const timeline = page.getByRole('region', {
+        name: 'CPU timeline',
+        exact: true,
+      });
+      for (const theme of ['light', 'dark']) {
+        await page.getByLabel('Theme', { exact: true }).selectOption(theme);
+        for (const width of [375, 1280]) {
+          await page.setViewportSize({ width, height: 1000 });
+          expect(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          ).toBe(true);
+          await timeline.screenshot({
+            path: `/private/tmp/kernellab-timeline-patterns-${theme}-${width}.png`,
+          });
+        }
+      }
+    }
+  });
+}
+
+test('large traces show an explicit display limit while keeping engine metrics', async ({
+  page,
+}) => {
+  await page.goto('./#/cpu');
+  await page
+    .getByRole('button', { name: 'Remove process 3', exact: true })
+    .click();
+  await page
+    .getByRole('button', { name: 'Remove process 2', exact: true })
+    .click();
+  await page
+    .getByRole('group', { name: 'Process 1', exact: true })
+    .getByLabel('CPU burst')
+    .fill('1001');
+  await page.getByLabel('Scheduling algorithm').selectOption('roundRobin');
+  await page.getByLabel('Time quantum', { exact: true }).fill('1');
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Timeline rendering limit exceeded' }),
+  ).toBeVisible();
+  await expect(page.getByText(/This run has 1,001 intervals/)).toBeVisible();
+  await expect(
+    page.getByRole('img', { name: 'CPU execution timeline' }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText('View timeline data', { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('table', { name: 'Per-process metrics (simulated ticks)' }),
+  ).toBeVisible();
 });

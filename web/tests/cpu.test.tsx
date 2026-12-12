@@ -29,7 +29,14 @@ vi.mock('../src/validation/client', () => ({
 const completed: CpuRunResult = {
   status: 'completed',
   result: {
-    trace: { events: [], intervals: [] },
+    trace: {
+      events: [],
+      intervals: [
+        { type: 'execution', processId: 'P1', start: 0, end: 5 },
+        { type: 'execution', processId: 'P2', start: 5, end: 7 },
+        { type: 'execution', processId: 'P3', start: 7, end: 8 },
+      ],
+    },
     finalTime: 8,
     metrics: [
       {
@@ -240,8 +247,14 @@ test('runs through the worker in trace mode, displays metrics in input order, an
       .map((cell) => cell.textContent),
   ).toEqual(['P1', 'P2', 'P3']);
   expect(within(table).getAllByRole('row')[2]).toHaveTextContent('P27644');
+  expect(
+    screen.getByRole('img', { name: 'CPU execution timeline' }),
+  ).toBeVisible();
   edit('Context-switch overhead', '1');
   expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('img', { name: 'CPU execution timeline' }),
+  ).not.toBeInTheDocument();
 });
 
 test('prevents duplicate submissions and ignores success from an older draft revision', async () => {
@@ -447,4 +460,20 @@ test('retries with a new owned worker after transport failure', async () => {
   await act(async () => {});
   expect(clients).toHaveLength(2);
   expect(clients[1].executeCpu).toHaveBeenCalledOnce();
+});
+
+test('an older revision cannot restore an invalidated timeline', async () => {
+  render(<CpuScreen />);
+  run();
+  await act(async () => {});
+  const pending = deferred();
+  clients[0].executeCpu.mockReturnValue(pending.promise);
+  run();
+  edit('Context-switch overhead', '1');
+  await act(async () => pending.resolve(completed));
+  expect(
+    screen.queryByRole('img', { name: 'CPU execution timeline' }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText(/Run a simulation to view execution/)).toBeVisible();
+  expect(screen.getByLabelText('Context-switch overhead')).toHaveValue('1');
 });

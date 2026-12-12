@@ -8,6 +8,7 @@ import type { CpuWorkload } from '../types/generated/inputs';
 import type { CpuDraft, Policy, ProcessDraft } from './draft';
 import { createCpuStore } from './store';
 import { CpuResults } from './results';
+import { CpuTimeline } from './timeline';
 
 const policies: { value: Policy; label: string }[] = [
   { value: 'fcfs', label: 'FCFS' },
@@ -245,6 +246,7 @@ export function CpuScreen() {
             </fieldset>
           </form>
         }
+        visualization={<CpuTimeline run={state.completed} />}
         metrics={
           state.completed ? (
             <CpuResults run={state.completed} />
