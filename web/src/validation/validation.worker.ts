@@ -1,0 +1,59 @@
+import init, {
+  validateCpuInput,
+  validateMemoryInput,
+} from '../generated/wasm/kernellab_wasm';
+import type { ValidationRequest, ValidationResponse } from './protocol';
+
+let initialization: ReturnType<typeof init> | undefined;
+
+function reply(response: ValidationResponse) {
+  self.postMessage(response);
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function validate(request: ValidationRequest) {
+  try {
+    initialization ??= Promise.resolve().then(() => init());
+    await initialization;
+  } catch (error) {
+    reply({
+      id: request.id,
+      status: 'failure',
+      phase: 'initialization',
+      message: message(error),
+    });
+    return;
+  }
+
+  try {
+    if (request.kind === 'cpu') {
+      reply({
+        id: request.id,
+        kind: 'cpu',
+        status: 'success',
+        result: validateCpuInput(request.input),
+      });
+    } else {
+      reply({
+        id: request.id,
+        kind: 'memory',
+        status: 'success',
+        result: validateMemoryInput(request.input),
+      });
+    }
+  } catch (error) {
+    reply({
+      id: request.id,
+      status: 'failure',
+      phase: 'execution',
+      message: message(error),
+    });
+  }
+}
+
+self.addEventListener('message', (event: MessageEvent<ValidationRequest>) => {
+  void validate(event.data);
+});

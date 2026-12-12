@@ -1,0 +1,38 @@
+import type {
+  CpuWorkload,
+  MemoryWorkload,
+  SchedulingValidationError,
+  MemoryValidationError,
+  ValidationResult,
+} from '../types/generated/inputs';
+
+export type CpuValidationResult = ValidationResult<
+  CpuWorkload,
+  SchedulingValidationError
+>;
+export type MemoryValidationResult = ValidationResult<
+  MemoryWorkload,
+  MemoryValidationError
+>;
+
+// Inputs are unknown so malformed values can reach Rust's input boundary too.
+export type ValidationRequest = {
+  id: string;
+  kind: 'cpu' | 'memory';
+  input: unknown;
+};
+
+export type ValidationResponse =
+  | { id: string; status: 'success'; kind: 'cpu'; result: CpuValidationResult }
+  | {
+      id: string;
+      status: 'success';
+      kind: 'memory';
+      result: MemoryValidationResult;
+    }
+  | {
+      id: string;
+      status: 'failure';
+      phase: 'initialization' | 'execution';
+      message: string;
+    };

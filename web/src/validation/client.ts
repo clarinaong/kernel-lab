@@ -1,0 +1,105 @@
+import type {
+  CpuValidationResult,
+  MemoryValidationResult,
+  ValidationRequest,
+  ValidationResponse,
+} from './protocol';
+
+type Pending = (
+  | { kind: 'cpu'; resolve: (result: CpuValidationResult) => void }
+  | { kind: 'memory'; resolve: (result: MemoryValidationResult) => void }
+) & { reject: (error: Error) => void };
+
+/** Own one worker explicitly; call dispose when its owner no longer needs it. */
+export class ValidationWorkerClient {
+  private readonly worker: Worker;
+  private readonly pending = new Map<string, Pending>();
+  private stopped: Error | undefined;
+
+  constructor() {
+    this.worker = new Worker(
+      new URL('./validation.worker.ts', import.meta.url),
+      {
+        type: 'module',
+      },
+    );
+    this.worker.addEventListener('message', this.onMessage);
+    this.worker.addEventListener('error', this.onError);
+    this.worker.addEventListener('messageerror', this.onMessageError);
+  }
+
+  validateCpuInput(input: unknown): Promise<CpuValidationResult> {
+    return new Promise((resolve, reject) => {
+      this.send({ kind: 'cpu', resolve, reject }, input);
+    });
+  }
+
+  validateMemoryInput(input: unknown): Promise<MemoryValidationResult> {
+    return new Promise((resolve, reject) => {
+      this.send({ kind: 'memory', resolve, reject }, input);
+    });
+  }
+
+  dispose(): void {
+    this.stop(new Error('Validation worker has been disposed.'));
+  }
+
+  private send(pending: Pending, input: unknown): void {
+    if (this.stopped) {
+      pending.reject(this.stopped);
+      return;
+    }
+    const id = crypto.randomUUID();
+    const request: ValidationRequest = { id, kind: pending.kind, input };
+    this.pending.set(id, pending);
+    try {
+      this.worker.postMessage(request);
+    } catch (error) {
+      this.pending.delete(id);
+      pending.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  private onMessage = (event: MessageEvent<ValidationResponse>): void => {
+    const response = event.data;
+    const pending = this.pending.get(response.id);
+    if (!pending) return;
+    this.pending.delete(response.id);
+    if (response.status === 'failure') {
+      pending.reject(
+        new Error(
+          `Validation worker ${response.phase} failed: ${response.message}`,
+        ),
+      );
+    } else if (pending.kind === 'cpu' && response.kind === 'cpu') {
+      pending.resolve(response.result);
+    } else if (pending.kind === 'memory' && response.kind === 'memory') {
+      pending.resolve(response.result);
+    } else {
+      pending.reject(
+        new Error('Validation worker returned the wrong response kind.'),
+      );
+    }
+  };
+
+  private onError = (event: ErrorEvent): void => {
+    this.stop(new Error(event.message || 'Validation worker failed.'));
+  };
+
+  private onMessageError = (): void => {
+    this.stop(
+      new Error('Validation worker response could not be deserialized.'),
+    );
+  };
+
+  private stop(error: Error): void {
+    if (this.stopped) return;
+    this.stopped = error;
+    this.worker.removeEventListener('message', this.onMessage);
+    this.worker.removeEventListener('error', this.onError);
+    this.worker.removeEventListener('messageerror', this.onMessageError);
+    this.worker.terminate();
+    for (const pending of this.pending.values()) pending.reject(error);
+    this.pending.clear();
+  }
+}

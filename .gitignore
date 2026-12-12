@@ -24,3 +24,7 @@ node_modules/
 
 # wasm-pack output (shared Rust-generated types remain tracked)
 /web/src/generated/wasm/
+
+# Playwright test output
+/web/test-results/
+/web/playwright-report/

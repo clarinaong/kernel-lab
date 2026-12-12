@@ -1,0 +1,236 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { ValidationWorkerClient } from '../src/validation/client';
+import type {
+  CpuValidationResult,
+  MemoryValidationResult,
+  ValidationRequest,
+  ValidationResponse,
+} from '../src/validation/protocol';
+
+class TestWorker extends EventTarget {
+  static instances: TestWorker[] = [];
+  readonly requests: ValidationRequest[] = [];
+  readonly terminate = vi.fn();
+  readonly removeEventListener = vi.fn(super.removeEventListener.bind(this));
+  readonly postMessage = vi.fn((request: ValidationRequest) => {
+    this.requests.push(request);
+  });
+
+  constructor(
+    readonly url: URL,
+    readonly options: WorkerOptions,
+  ) {
+    super();
+    TestWorker.instances.push(this);
+  }
+
+  respond(response: ValidationResponse) {
+    this.dispatchEvent(new MessageEvent('message', { data: response }));
+  }
+}
+
+let client: ValidationWorkerClient;
+let worker: TestWorker;
+
+beforeEach(() => {
+  TestWorker.instances = [];
+  vi.stubGlobal('Worker', TestWorker);
+  client = new ValidationWorkerClient();
+  worker = TestWorker.instances[0];
+});
+
+afterEach(() => {
+  client.dispose();
+  vi.unstubAllGlobals();
+});
+
+const validCpu: CpuValidationResult = {
+  status: 'valid',
+  input: {
+    processes: [],
+    algorithm: { type: 'fcfs' },
+    contextSwitchOverhead: 0,
+  },
+};
+const validMemory: MemoryValidationResult = {
+  status: 'valid',
+  input: { algorithm: { type: 'fifo' }, frameCount: 1, references: [] },
+};
+
+describe('ValidationWorkerClient', () => {
+  test('constructs a module worker and correlates out-of-order concurrent replies', async () => {
+    expect(worker.options).toEqual({ type: 'module' });
+    expect(worker.url.pathname).toContain('validation.worker.ts');
+    const cpu = client.validateCpuInput({ cpu: 1 });
+    const memory = client.validateMemoryInput({ memory: 1 });
+    const anotherCpu = client.validateCpuInput({ cpu: 2 });
+    const [first, second, third] = worker.requests;
+    expect(new Set(worker.requests.map(({ id }) => id)).size).toBe(3);
+    expect(worker.requests.map(({ kind, input }) => ({ kind, input }))).toEqual(
+      [
+        { kind: 'cpu', input: { cpu: 1 } },
+        { kind: 'memory', input: { memory: 1 } },
+        { kind: 'cpu', input: { cpu: 2 } },
+      ],
+    );
+    const invalid = {
+      status: 'invalid',
+      errors: [{ field: '/processes/0/id', code: 'BlankIdentifier' }],
+    } as const;
+    worker.respond({
+      id: third.id,
+      kind: 'cpu',
+      status: 'success',
+      result: { ...invalid, errors: [...invalid.errors] },
+    });
+    worker.respond({
+      id: second.id,
+      kind: 'memory',
+      status: 'success',
+      result: validMemory,
+    });
+    worker.respond({
+      id: first.id,
+      kind: 'cpu',
+      status: 'success',
+      result: validCpu,
+    });
+    await expect(cpu).resolves.toEqual(validCpu);
+    await expect(memory).resolves.toEqual(validMemory);
+    await expect(anotherCpu).resolves.toEqual(invalid);
+  });
+
+  test('returns malformed Rust results normally and ignores unknown or duplicate replies', async () => {
+    const first = client.validateCpuInput(null);
+    const id = worker.requests[0].id;
+    const malformed = {
+      status: 'malformed',
+      error: { message: 'missing field' },
+    } as const;
+    worker.respond({
+      id: 'unknown',
+      kind: 'cpu',
+      status: 'success',
+      result: validCpu,
+    });
+    worker.respond({ id, kind: 'cpu', status: 'success', result: malformed });
+    worker.respond({ id, kind: 'cpu', status: 'success', result: validCpu });
+    await expect(first).resolves.toEqual(malformed);
+    const next = client.validateMemoryInput({});
+    worker.respond({ id, kind: 'cpu', status: 'success', result: validCpu });
+    worker.respond({
+      id: worker.requests[1].id,
+      kind: 'memory',
+      status: 'success',
+      result: validMemory,
+    });
+    await expect(next).resolves.toEqual(validMemory);
+  });
+
+  test.each(['initialization', 'execution'] as const)(
+    'rejects %s failures without confusing concurrent requests',
+    async (phase) => {
+      const failed = client.validateCpuInput({});
+      const other = client.validateMemoryInput({});
+      const failure = expect(failed).rejects.toThrow(`${phase} failed: broken`);
+      worker.respond({
+        id: worker.requests[0].id,
+        status: 'failure',
+        phase,
+        message: 'broken',
+      });
+      worker.respond({
+        id: worker.requests[1].id,
+        kind: 'memory',
+        status: 'success',
+        result: validMemory,
+      });
+      await failure;
+      await expect(other).resolves.toEqual(validMemory);
+    },
+  );
+
+  test('rejects synchronous postMessage failures and keeps other requests usable', async () => {
+    const other = client.validateMemoryInput({});
+    worker.postMessage.mockImplementationOnce(() => {
+      throw new DOMException('Cannot clone', 'DataCloneError');
+    });
+    await expect(client.validateCpuInput(() => {})).rejects.toThrow(
+      'Cannot clone',
+    );
+    worker.respond({
+      id: worker.requests[0].id,
+      kind: 'memory',
+      status: 'success',
+      result: validMemory,
+    });
+    await expect(other).resolves.toEqual(validMemory);
+    expect(worker.terminate).not.toHaveBeenCalled();
+  });
+
+  test.each(['error', 'messageerror'])(
+    'rejects all pending and future requests on %s',
+    async (eventType) => {
+      const cpu = client.validateCpuInput({});
+      const memory = client.validateMemoryInput({});
+      const outcomes = Promise.allSettled([cpu, memory]);
+      worker.dispatchEvent(
+        eventType === 'error'
+          ? new ErrorEvent('error', { message: 'worker crashed' })
+          : new MessageEvent('messageerror'),
+      );
+      expect(await outcomes).toEqual([
+        { status: 'rejected', reason: expect.any(Error) },
+        { status: 'rejected', reason: expect.any(Error) },
+      ]);
+      await expect(client.validateCpuInput({})).rejects.toThrow();
+      await expect(client.validateMemoryInput({})).rejects.toThrow();
+      expect(worker.requests).toHaveLength(2);
+      expect(worker.terminate).toHaveBeenCalledTimes(1);
+      expect(
+        worker.removeEventListener.mock.calls.map(([type]) => type),
+      ).toEqual(['message', 'error', 'messageerror']);
+    },
+  );
+
+  test('disposes once, removes listeners, rejects pending requests and calls after disposal', async () => {
+    const cpu = client.validateCpuInput({});
+    const memory = client.validateMemoryInput({});
+    const outcomes = Promise.allSettled([cpu, memory]);
+    client.dispose();
+    client.dispose();
+    for (const outcome of await outcomes) {
+      expect(outcome).toEqual({
+        status: 'rejected',
+        reason: expect.objectContaining({
+          message: 'Validation worker has been disposed.',
+        }),
+      });
+    }
+    await expect(client.validateCpuInput({})).rejects.toThrow('disposed');
+    await expect(client.validateMemoryInput({})).rejects.toThrow('disposed');
+    expect(worker.requests).toHaveLength(2);
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+    expect(worker.removeEventListener.mock.calls.map(([type]) => type)).toEqual(
+      ['message', 'error', 'messageerror'],
+    );
+    worker.respond({
+      id: worker.requests[0].id,
+      kind: 'cpu',
+      status: 'success',
+      result: validCpu,
+    });
+  });
+
+  test('rejects a response with a mismatched operation', async () => {
+    const promise = client.validateCpuInput({});
+    const rejection = expect(promise).rejects.toThrow('wrong response kind');
+    worker.respond({
+      id: worker.requests[0].id,
+      kind: 'memory',
+      status: 'success',
+      result: validMemory,
+    });
+    await rejection;
+  });
+});

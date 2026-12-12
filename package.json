@@ -27,7 +27,8 @@
     "format:check": "prettier --check \"web/**/*.{js,jsx,ts,tsx,mjs,cjs,json,css,html}\" package.json eslint.config.mjs prettier.config.mjs",
     "format": "prettier --write \"web/**/*.{js,jsx,ts,tsx,mjs,cjs,json,css,html}\" package.json eslint.config.mjs prettier.config.mjs",
     "build:wasm": "node scripts/wasm.mjs build",
-    "test:wasm": "node scripts/wasm.mjs test"
+    "test:wasm": "node scripts/wasm.mjs test",
+    "test:browser": "npm run test:browser --workspace web"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
