@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ThemePreference } from './theme';
 import { Select } from './components/controls';
 import { EmptyState } from './components/states';
+import { CpuScreen } from './cpu/screen';
 
 const pages = [
   {
@@ -14,8 +15,7 @@ const pages = [
     path: '/cpu',
     title: 'CPU Scheduling',
     label: 'CPU Scheduling',
-    text: 'CPU scheduling simulations are not yet available.',
-    unavailable: true,
+    text: 'Configure and run a CPU scheduling simulation.',
   },
   {
     path: '/memory',
@@ -133,7 +133,9 @@ export default function App() {
         <h1 ref={heading} tabIndex={-1} className="text-heading">
           {page?.title ?? 'Page not found'}
         </h1>
-        {page?.unavailable ? (
+        {page?.path === '/cpu' ? (
+          <CpuScreen />
+        ) : page?.unavailable ? (
           <div className="mt-5">
             <EmptyState heading="Not yet available" description={page.text} />
           </div>

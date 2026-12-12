@@ -72,11 +72,6 @@ test('unfinished module pages retain one page heading and truthful ordinary empt
   render(<App />);
   for (const [path, title, description] of [
     [
-      '/cpu',
-      'CPU Scheduling',
-      'CPU scheduling simulations are not yet available.',
-    ],
-    [
       '/memory',
       'Page Replacement',
       'Page replacement simulations are not yet available.',
