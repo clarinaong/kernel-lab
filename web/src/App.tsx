@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ThemePreference } from './theme';
 import { Select } from './components/controls';
+import { EmptyState } from './components/states';
 
 const pages = [
   {
@@ -14,24 +15,28 @@ const pages = [
     title: 'CPU Scheduling',
     label: 'CPU Scheduling',
     text: 'CPU scheduling simulations are not yet available.',
+    unavailable: true,
   },
   {
     path: '/memory',
     title: 'Page Replacement',
     label: 'Page Replacement',
     text: 'Page replacement simulations are not yet available.',
+    unavailable: true,
   },
   {
     path: '/experiments',
     title: 'Experiments',
     label: 'Experiments',
     text: 'Experiments are not yet available.',
+    unavailable: true,
   },
   {
     path: '/saved',
     title: 'Saved Experiments',
     label: 'Saved Experiments',
     text: 'Saved experiments are not yet available.',
+    unavailable: true,
   },
   {
     path: '/about',
@@ -128,10 +133,16 @@ export default function App() {
         <h1 ref={heading} tabIndex={-1} className="text-heading">
           {page?.title ?? 'Page not found'}
         </h1>
-        <p className="mt-5 max-w-prose text-body text-secondary">
-          {page?.text ??
-            'This destination could not be found. Return home to explore KernelLab.'}
-        </p>
+        {page?.unavailable ? (
+          <div className="mt-5">
+            <EmptyState heading="Not yet available" description={page.text} />
+          </div>
+        ) : (
+          <p className="mt-5 max-w-prose text-body text-secondary">
+            {page?.text ??
+              'This destination could not be found. Return home to explore KernelLab.'}
+          </p>
+        )}
         {!page && (
           <a className="mt-6 inline-block underline" href="#/">
             Return home
