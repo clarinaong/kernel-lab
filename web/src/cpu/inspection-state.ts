@@ -4,6 +4,28 @@ import type {
   CpuState,
 } from '../types/generated/inputs';
 
+import type { CompletedRun } from './store';
+import { TIMELINE_RENDER_LIMIT } from './timeline-data';
+
+// Navigation and inspection share the same completeness and display limits.
+export function inspectionAvailability(run?: CompletedRun) {
+  if (!run) return 'unavailable';
+  const trace = run.result.trace;
+  if (
+    !trace?.inspection ||
+    trace.inspection.changes.length !== trace.events.length
+  )
+    return 'unavailable';
+  if (
+    trace.events.length > TIMELINE_RENDER_LIMIT ||
+    trace.intervals.length > TIMELINE_RENDER_LIMIT ||
+    run.configuration.processes.length > TIMELINE_RENDER_LIMIT ||
+    trace.inspection.initial.readyQueues.length > TIMELINE_RENDER_LIMIT
+  )
+    return 'limited';
+  return 'ready';
+}
+
 const labels: Record<CpuEvent['type'], string> = {
   arrival: 'Arrival',
   dispatch: 'Dispatch',

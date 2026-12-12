@@ -61,6 +61,7 @@ export function timelineGeometry(
   ];
   return {
     width,
+    position,
     ticks: ticks.map((time) => ({ time, x: position(time) })),
     segments: intervals.map((interval, index) => ({
       interval,

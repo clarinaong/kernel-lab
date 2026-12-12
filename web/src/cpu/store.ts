@@ -1,4 +1,6 @@
 import { createStore } from 'zustand/vanilla';
+import { eventLabel, inspectionAvailability } from './inspection-state';
+import { formatMetric } from '../components/metric-format';
 import type {
   CpuExecutionResult,
   CpuRunResult,
@@ -17,6 +19,11 @@ type CpuState = {
   revision: number;
   status: 'idle' | 'running';
   completed?: CompletedRun;
+  // Boundary zero is before event zero; boundary n is after events[n - 1].
+  boundary: number;
+  announcement: string;
+  selectBoundary: (boundary: number) => void;
+  step: (direction: -1 | 1) => void;
   fields: FieldErrors;
   error?: { kind: 'input' | 'engine' | 'worker'; message: string };
   edit: (update: (draft: CpuDraft) => CpuDraft) => void;
@@ -53,11 +60,40 @@ export function createCpuStore() {
     revision: 0,
     status: 'idle',
     fields: {},
+    boundary: 0,
+    announcement: '',
+    selectBoundary: (boundary) => {
+      const { completed } = get();
+      if (
+        inspectionAvailability(completed) !== 'ready' ||
+        !Number.isInteger(boundary)
+      )
+        return;
+      const count = completed?.result.trace?.events.length ?? 0;
+      if (boundary < 0 || boundary > count) return;
+      set({ boundary, announcement: '' });
+    },
+    step: (direction) => {
+      const { completed, boundary } = get();
+      if (inspectionAvailability(completed) !== 'ready') return;
+      const events = completed?.result.trace?.events ?? [];
+      const next = boundary + direction;
+      if (next < 0 || next > events.length || events.length === 0) return;
+      const event = events[next - 1];
+      set({
+        boundary: next,
+        announcement: event
+          ? `Event ${next} of ${events.length} · ${formatMetric(event.time, { format: 'count' })} simulated ticks · ${eventLabel(event)}`
+          : 'Initial state',
+      });
+    },
     edit: (update) =>
       set((state) => ({
         draft: update(state.draft),
         revision: state.revision + 1,
         completed: undefined,
+        boundary: 0,
+        announcement: '',
         fields: {},
         error: undefined,
       })),
@@ -77,6 +113,8 @@ export function createCpuStore() {
             message: 'Check the marked fields and run again.',
           },
           completed: undefined,
+          boundary: 0,
+          announcement: '',
         });
         return;
       }
@@ -87,6 +125,8 @@ export function createCpuStore() {
         fields: {},
         error: undefined,
         completed: undefined,
+        boundary: 0,
+        announcement: '',
       });
       try {
         const outcome = await execute(configuration);
@@ -99,6 +139,8 @@ export function createCpuStore() {
           set({
             status: 'idle',
             completed: { configuration, result: outcome.result },
+            boundary: 0,
+            announcement: '',
           });
         } else if (outcome.status === 'failed') {
           set({

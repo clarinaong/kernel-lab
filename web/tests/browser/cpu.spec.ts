@@ -41,9 +41,9 @@ for (const theme of ['light', 'dark']) {
         name: 'Completed-run metrics',
       });
       await expect(results).toBeVisible();
-      await expect(page.getByRole('status')).toHaveText(
-        'Simulation complete. Results are available below.',
-      );
+      await expect(
+        page.getByRole('status', { name: '', exact: true }),
+      ).toHaveText('Simulation complete. Results are available below.');
       const expected = {
         'Completed processes': '3',
         'Total duration': '8',
@@ -146,7 +146,7 @@ for (const theme of ['light', 'dark']) {
         ['Running', '4'],
       );
       await expect(
-        inspector.getByText('Event 2 · 1 simulated ticks · Arrival · P2', {
+        inspector.getByText('Event 3 · 1 simulated ticks · Arrival · P2', {
           exact: true,
         }),
       ).toBeVisible();
@@ -408,4 +408,128 @@ test('MLFQ inspection shows the engine boost order and reset budgets', async ({
     '0',
     '2',
   ]);
+});
+
+test('steps through every SRTF event using one cursor, including preemption and simultaneous events', async ({
+  page,
+}) => {
+  const workers: string[] = [];
+  page.on('worker', (worker) => workers.push(worker.url()));
+  await page.goto('./#/cpu');
+  await page.getByLabel('Scheduling algorithm').selectOption('srtf');
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  const selector = page.getByLabel('Inspect trace boundary');
+  await expect(selector).toHaveValue('0');
+  const next = page.getByRole('button', { name: 'Next event' });
+  const previous = page.getByRole('button', { name: 'Previous event' });
+  const navigation = page.getByRole('region', { name: 'CPU event navigation' });
+  const announcement = page.getByRole('status', {
+    name: 'Event navigation announcement',
+  });
+  const table = page.getByRole('table', {
+    name: 'Process states (simulated ticks)',
+    exact: true,
+  });
+  const marker = page
+    .getByLabel('Inspected time marker')
+    .locator('line')
+    .first();
+  await expect(previous).toBeDisabled();
+  await expect(announcement).toBeEmpty();
+  const options = await selector.locator('option').allTextContents();
+  const count = options.length - 1;
+  let arrivalX = '';
+  for (let boundary = 1; boundary <= count; boundary++) {
+    await next.focus();
+    await page.keyboard.press(boundary % 2 ? 'Enter' : 'Space');
+    await expect(selector).toHaveValue(String(boundary));
+    await expect(
+      navigation.getByText(`Event ${boundary} of ${count}`, { exact: true }),
+    ).toBeVisible();
+    await expect(announcement).toContainText(`Event ${boundary} of ${count}`);
+    await expect(next).toBeFocused();
+    if (boundary === 1) {
+      await expect(table.getByRole('row').nth(1).getByRole('cell')).toHaveText([
+        'Ready',
+        '5',
+      ]);
+      arrivalX = (await marker.getAttribute('x1'))!;
+    }
+    if (boundary === 2) {
+      await expect(table.getByRole('row').nth(1).getByRole('cell')).toHaveText([
+        'Running',
+        '5',
+      ]);
+      await expect(marker).toHaveAttribute('x1', arrivalX);
+    }
+    if (options[boundary].includes('Preemption')) {
+      await expect(table.getByRole('row').nth(1).getByRole('cell')).toHaveText([
+        'Ready',
+        '4',
+      ]);
+      await expect(
+        page.getByRole('list', { name: 'Ready queue 0 in dispatch order' }),
+      ).toHaveText('2 · P21 · P1');
+      await expect(
+        page.getByText('Inspected time: 1 simulated ticks'),
+      ).toBeVisible();
+      const x = Number(await marker.getAttribute('x1'));
+      const svg = page.getByRole('img', { name: 'CPU execution timeline' });
+      const width = Number(await svg.getAttribute('width'));
+      expect((x - 24) / (width - 48)).toBeCloseTo(1 / 8);
+    }
+  }
+  await expect(next).toBeDisabled();
+  await expect(
+    table.getByRole('cell', { name: 'Completed', exact: true }),
+  ).toHaveCount(3);
+  for (let boundary = count - 1; boundary >= 0; boundary--) {
+    await previous.focus();
+    await page.keyboard.press('Enter');
+    await expect(selector).toHaveValue(String(boundary));
+    await expect(previous).toBeFocused();
+    if (boundary === 2)
+      await expect(table.getByRole('row').nth(1).getByRole('cell')).toHaveText([
+        'Running',
+        '5',
+      ]);
+  }
+  await expect(previous).toBeDisabled();
+  await expect(announcement).toHaveText('Initial state');
+  await expect(
+    table.getByRole('cell', { name: 'Not arrived', exact: true }),
+  ).toHaveCount(3);
+  await selector.selectOption('2');
+  await next.click();
+  await expect(selector).toHaveValue('3');
+  await previous.click();
+  await expect(selector).toHaveValue('2');
+  await expect(
+    page.getByRole('heading', { name: 'Completed-run metrics' }),
+  ).toBeVisible();
+  expect(workers).toHaveLength(1);
+  for (const theme of ['light', 'dark']) {
+    await page.getByLabel('Theme', { exact: true }).selectOption(theme);
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await next.focus();
+      await page.keyboard.press('Enter');
+      await expect(next).toBeFocused();
+      await page.locator('.module-visualization').screenshot({
+        path: `/private/tmp/kernellab-stepping-${theme}-${width}.png`,
+      });
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+    }
+  }
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  await expect(selector).toHaveValue('0');
+  await expect(previous).toBeDisabled();
+  await next.click();
+  await page.getByLabel('Context-switch overhead').fill('1');
+  await expect(next).toBeDisabled();
+  await expect(previous).toBeDisabled();
 });

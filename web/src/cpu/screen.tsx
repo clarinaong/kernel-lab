@@ -10,6 +10,8 @@ import { createCpuStore } from './store';
 import { CpuResults } from './results';
 import { CpuTimeline } from './timeline';
 import { CpuInspectionPanel } from './inspection';
+import { CpuEventControls } from './event-controls';
+import { inspectionAvailability } from './inspection-state';
 
 const policies: { value: Policy; label: string }[] = [
   { value: 'fcfs', label: 'FCFS' },
@@ -248,10 +250,34 @@ export function CpuScreen() {
           </form>
         }
         visualization={
-          <div className="space-y-6">
-            <CpuTimeline run={state.completed} />
-            {state.completed && <CpuInspectionPanel run={state.completed} />}
-          </div>
+          <CpuTimeline
+            run={state.completed}
+            inspectedTime={
+              inspectionAvailability(state.completed) === 'ready'
+                ? state.boundary === 0
+                  ? 0
+                  : state.completed?.result.trace?.events[state.boundary - 1]
+                      ?.time
+                : undefined
+            }
+          />
+        }
+        playback={
+          <CpuEventControls
+            run={state.completed}
+            boundary={state.boundary}
+            step={state.step}
+            announcement={state.announcement}
+          />
+        }
+        explanation={
+          state.completed && (
+            <CpuInspectionPanel
+              run={state.completed}
+              boundary={state.boundary}
+              onBoundaryChange={state.selectBoundary}
+            />
+          )
         }
         metrics={
           state.completed ? (

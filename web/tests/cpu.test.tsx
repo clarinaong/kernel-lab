@@ -1,3 +1,4 @@
+import { sample } from './fixtures/cpu-run';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -237,7 +238,7 @@ test('runs through the worker in trace mode, displays metrics in input order, an
   expect(
     screen.getByRole('heading', { name: 'Completed-run metrics' }),
   ).toBeVisible();
-  expect(screen.getByRole('status')).toHaveTextContent(
+  expect(screen.getByRole('status', { name: '' })).toHaveTextContent(
     'Simulation complete. Results are available below.',
   );
   const table = screen.getByRole('table');
@@ -351,7 +352,9 @@ test('Strict Mode owns a lazy worker, disables Run while active and disposes on 
   clients[0].executeCpu.mockReturnValue(pending.promise);
   run();
   expect(screen.getByRole('button', { name: 'Run simulation' })).toBeDisabled();
-  expect(screen.getByRole('status')).toHaveTextContent('Running simulation');
+  expect(screen.getByRole('status', { name: '' })).toHaveTextContent(
+    'Running simulation',
+  );
   fireEvent.submit(screen.getByRole('form', { name: 'CPU configuration' }));
   expect(clients[0].executeCpu).toHaveBeenCalledTimes(2);
   const calls = clients[0].dispose.mock.calls.length;
@@ -476,4 +479,34 @@ test('an older revision cannot restore an invalidated timeline', async () => {
   ).not.toBeInTheDocument();
   expect(screen.getByText(/Run a simulation to view execution/)).toBeVisible();
   expect(screen.getByLabelText('Context-switch overhead')).toHaveValue('1');
+});
+
+test('event navigation never executes the worker and resets on rerun and edit', async () => {
+  render(<CpuScreen />);
+  const next = screen.getByRole('button', { name: 'Next event' });
+  expect(next).toBeDisabled();
+  run();
+  await act(async () => {});
+  const result = sample().result;
+  clients[0].executeCpu.mockResolvedValue({ status: 'completed', result });
+  await act(async () => run());
+  const before = structuredClone(result);
+  const calls = clients[0].executeCpu.mock.calls.length;
+  fireEvent.click(next);
+  fireEvent.click(next);
+  expect(screen.getByLabelText('Inspect trace boundary')).toHaveValue('2');
+  expect(screen.getByText('Inspected time: 0 simulated ticks')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Previous event' }));
+  edit('Inspect trace boundary', '4');
+  fireEvent.click(next);
+  expect(clients[0].executeCpu).toHaveBeenCalledTimes(calls);
+  expect(result).toEqual(before);
+  await act(async () => run());
+  expect(screen.getByLabelText('Inspect trace boundary')).toHaveValue('0');
+  fireEvent.click(next);
+  edit('Context-switch overhead', '2');
+  expect(next).toBeDisabled();
+  expect(screen.getByText('Initial state', { exact: true })).toBeVisible();
+  await act(async () => run());
+  expect(screen.getByLabelText('Inspect trace boundary')).toHaveValue('0');
 });

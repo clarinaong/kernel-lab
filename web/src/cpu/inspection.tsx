@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Select } from '../components/controls';
 import { ComparisonTable } from '../components/comparison-table';
 import type { ComparisonColumn } from '../components/comparison-table';
@@ -11,7 +11,11 @@ import type {
 } from '../types/generated/inputs';
 import type { CompletedRun } from './store';
 import { processIdentities, TIMELINE_RENDER_LIMIT } from './timeline-data';
-import { eventLabel, inspectionState } from './inspection-state';
+import {
+  eventLabel,
+  inspectionAvailability,
+  inspectionState,
+} from './inspection-state';
 
 const states = {
   notArrived: 'Not arrived',
@@ -20,7 +24,15 @@ const states = {
   completed: 'Completed',
 };
 
-export function CpuInspectionPanel({ run }: { run: CompletedRun }) {
+type SelectionProps = {
+  boundary: number;
+  onBoundaryChange: (boundary: number) => void;
+};
+export function CpuInspectionPanel({
+  run,
+  boundary,
+  onBoundaryChange,
+}: { run: CompletedRun } & SelectionProps) {
   const trace = run.result.trace;
   if (
     !trace?.inspection ||
@@ -32,12 +44,7 @@ export function CpuInspectionPanel({ run }: { run: CompletedRun }) {
         description="This result has no complete inspection history. Run a simulation again to collect process and queue state."
       />
     );
-  if (
-    trace.events.length > TIMELINE_RENDER_LIMIT ||
-    trace.intervals.length > TIMELINE_RENDER_LIMIT ||
-    run.configuration.processes.length > TIMELINE_RENDER_LIMIT ||
-    trace.inspection.initial.readyQueues.length > TIMELINE_RENDER_LIMIT
-  )
+  if (inspectionAvailability(run) === 'limited')
     return (
       <EmptyState
         heading="Inspection rendering limit exceeded"
@@ -45,7 +52,13 @@ export function CpuInspectionPanel({ run }: { run: CompletedRun }) {
       />
     );
   return (
-    <Inspection run={run} history={trace.inspection} events={trace.events} />
+    <Inspection
+      run={run}
+      history={trace.inspection}
+      events={trace.events}
+      boundary={boundary}
+      onBoundaryChange={onBoundaryChange}
+    />
   );
 }
 
@@ -53,13 +66,13 @@ function Inspection({
   run,
   history,
   events,
+  boundary,
+  onBoundaryChange,
 }: {
   run: CompletedRun;
   history: CpuInspection;
   events: CpuEvent[];
-}) {
-  const [selection, setSelection] = useState({ run, boundary: 0 });
-  const boundary = selection.run === run ? selection.boundary : 0;
+} & SelectionProps) {
   const state = useMemo(
     () => inspectionState(history, boundary),
     [history, boundary],
@@ -125,21 +138,19 @@ function Inspection({
         label="Inspect trace boundary"
         value={boundary}
         helpText="State immediately after the selected event. Initial state is before all arrivals."
-        onChange={(event) =>
-          setSelection({ run, boundary: Number(event.target.value) })
-        }
+        onChange={(event) => onBoundaryChange(Number(event.target.value))}
       >
         <option value={0}>Initial state · 0 simulated ticks</option>
         {events.map((event, index) => (
           <option key={index} value={index + 1}>
-            Event {index} · {formatMetric(event.time, { format: 'count' })}{' '}
+            Event {index + 1} · {formatMetric(event.time, { format: 'count' })}{' '}
             ticks · {eventLabel(event)}
           </option>
         ))}
       </Select>
       <p className="text-secondary">
         {selected
-          ? `Event ${boundary - 1} · ${formatMetric(selected.time, { format: 'count' })} simulated ticks · ${eventLabel(selected)}`
+          ? `Event ${boundary} · ${formatMetric(selected.time, { format: 'count' })} simulated ticks · ${eventLabel(selected)}`
           : 'Initial state · 0 simulated ticks'}
       </p>
       <div className="space-y-2" aria-label="CPU state">

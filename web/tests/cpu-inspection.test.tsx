@@ -1,112 +1,38 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { CpuInspectionPanel } from '../src/cpu/inspection';
+import { CpuInspectionPanel as InspectionPanel } from '../src/cpu/inspection';
 import { inspectionState } from '../src/cpu/inspection-state';
-import type {
-  CpuInspection,
-  CpuProcessState,
-} from '../src/types/generated/inputs';
-import type { CompletedRun } from '../src/cpu/store';
+import { createCpuStore, type CompletedRun } from '../src/cpu/store';
+import { useMemo } from 'react';
+import { useStore } from 'zustand';
+import { CpuEventControls } from '../src/cpu/event-controls';
+import { processState as process, sample } from './fixtures/cpu-run';
 import { TIMELINE_RENDER_LIMIT } from '../src/cpu/timeline-data';
 
-const process = (
-  processIndex: number,
-  state: CpuProcessState['state'],
-  remainingTime: number,
-): CpuProcessState => ({
-  processIndex,
-  state,
-  remainingTime,
-  queueLevel: null,
-  remainingBudget: null,
-});
-function sample(): CompletedRun {
-  const history: CpuInspection = {
-    initial: {
-      cpu: { type: 'idle' },
-      readyQueues: [[]],
-      processes: [
-        process(0, 'notArrived', 5),
-        process(1, 'notArrived', 2),
-        process(2, 'notArrived', 1),
-      ],
-    },
-    changes: [
-      {
-        cpu: { type: 'idle' },
-        processes: [process(0, 'ready', 5)],
-        readyQueueChanges: [
-          { queueLevel: 0, start: 0, deleteCount: 0, insert: [0] },
-        ],
-      },
-      {
-        cpu: { type: 'running', processIndex: 0 },
-        processes: [process(0, 'running', 5)],
-        readyQueueChanges: [
-          { queueLevel: 0, start: 0, deleteCount: 1, insert: [] },
-        ],
-      },
-      {
-        cpu: { type: 'running', processIndex: 0 },
-        processes: [process(0, 'running', 4), process(1, 'ready', 2)],
-        readyQueueChanges: [
-          { queueLevel: 0, start: 0, deleteCount: 0, insert: [1] },
-        ],
-      },
-      {
-        cpu: { type: 'running', processIndex: 0 },
-        processes: [process(0, 'running', 3), process(2, 'ready', 1)],
-        readyQueueChanges: [
-          { queueLevel: 0, start: 1, deleteCount: 0, insert: [2] },
-        ],
-      },
-      {
-        cpu: { type: 'idle' },
-        processes: [process(0, 'completed', 0)],
-        readyQueueChanges: [],
-      },
-    ],
-  };
-  return {
-    configuration: {
-      algorithm: { type: 'fcfs' },
-      contextSwitchOverhead: 0,
-      processes: [
-        { id: 'P1', arrivalTime: 0, cpuBurst: 5 },
-        { id: 'P2', arrivalTime: 1, cpuBurst: 2 },
-        { id: 'P3', arrivalTime: 2, cpuBurst: 1 },
-      ],
-    },
-    result: {
-      trace: {
-        events: [
-          { type: 'arrival', processId: 'P1', time: 0 },
-          { type: 'dispatch', processId: 'P1', time: 0 },
-          { type: 'arrival', processId: 'P2', time: 1 },
-          { type: 'arrival', processId: 'P3', time: 2 },
-          { type: 'completion', processId: 'P1', time: 5 },
-        ],
-        intervals: [],
-        inspection: history,
-      },
-      finalTime: 8,
-      metrics: [],
-      aggregates: {
-        completedProcesses: 3,
-        totalDuration: 8,
-        busyTime: 8,
-        idleTime: 0,
-        contextSwitchTime: 0,
-        contextSwitchCount: 2,
-        cpuUtilization: 1,
-        throughput: 0.375,
-        waiting: { mean: 3, p50: 4, p95: 5 },
-        turnaround: { mean: 17 / 3, p50: 6, p95: 6 },
-        response: { mean: 3, p50: 4, p95: 5 },
-      },
-    },
-  };
+function CpuInspectionPanel({ run }: { run: CompletedRun }) {
+  const store = useMemo(() => {
+    const store = createCpuStore();
+    store.setState({ completed: run });
+    return store;
+  }, [run]);
+  const state = useStore(store);
+  return (
+    <>
+      <CpuEventControls
+        run={run}
+        boundary={state.boundary}
+        step={state.step}
+        announcement={state.announcement}
+      />
+      <InspectionPanel
+        run={run}
+        boundary={state.boundary}
+        onBoundaryChange={state.selectBoundary}
+      />
+    </>
+  );
 }
+
 function select(boundary: string) {
   fireEvent.change(screen.getByLabelText('Inspect trace boundary'), {
     target: { value: boundary },
@@ -136,7 +62,7 @@ test('defaults to pre-arrival state and distinguishes successive events at the s
   ).toHaveTextContent('1 · P1');
   select('2');
   expect(
-    screen.getByText('Event 1 · 0 simulated ticks · Dispatch · P1'),
+    screen.getByText('Event 2 · 0 simulated ticks · Dispatch · P1'),
   ).toBeVisible();
   expect(within(table).getAllByRole('row')[1]).toHaveTextContent('Running5');
 });
@@ -251,3 +177,85 @@ test('a new successful run resets selection even when the panel stays mounted', 
   expect(screen.getByLabelText('Inspect trace boundary')).toHaveValue('0');
   expect(screen.getByText('CPU idle · no running process')).toBeVisible();
 });
+
+test('steps every event forward and backward with shared selection and concise announcements', () => {
+  const run = sample();
+  const before = structuredClone(run);
+  render(<CpuInspectionPanel run={run} />);
+  const next = screen.getByRole('button', { name: 'Next event' });
+  const previous = screen.getByRole('button', { name: 'Previous event' });
+  const announcement = screen.getByRole('status', {
+    name: 'Event navigation announcement',
+  });
+  expect(previous).toBeDisabled();
+  expect(next).toBeEnabled();
+  expect(announcement).toBeEmptyDOMElement();
+  for (let boundary = 1; boundary <= 5; boundary++) {
+    fireEvent.click(next);
+    expect(screen.getByLabelText('Inspect trace boundary')).toHaveValue(
+      String(boundary),
+    );
+    expect(screen.getByText(`Event ${boundary} of 5`)).toBeVisible();
+    expect(announcement).toHaveTextContent(`Event ${boundary} of 5`);
+  }
+  expect(next).toBeDisabled();
+  expect(
+    within(screen.getByRole('table')).getAllByRole('row')[1],
+  ).toHaveTextContent('Completed0');
+  for (let boundary = 4; boundary >= 0; boundary--) {
+    fireEvent.click(previous);
+    expect(screen.getByLabelText('Inspect trace boundary')).toHaveValue(
+      String(boundary),
+    );
+    if (boundary === 4) {
+      expect(
+        screen.getByRole('list', { name: 'Ready queue 0 in dispatch order' }),
+      ).toHaveTextContent('2 · P23 · P3');
+      expect(
+        within(screen.getByRole('table')).getAllByRole('row')[1],
+      ).toHaveTextContent('Running3');
+    }
+  }
+  expect(previous).toBeDisabled();
+  expect(announcement).toHaveTextContent('Initial state');
+  expect(
+    within(screen.getByRole('table')).getAllByText('Not arrived'),
+  ).toHaveLength(3);
+  select('1');
+  fireEvent.click(next);
+  expect(screen.getByLabelText('Inspect trace boundary')).toHaveValue('2');
+  expect(announcement).toHaveTextContent(
+    'Event 2 of 5 · 0 simulated ticks · Dispatch · P1',
+  );
+  fireEvent.click(previous);
+  expect(screen.getByLabelText('Inspect trace boundary')).toHaveValue('1');
+  expect(
+    within(screen.getByRole('table')).getAllByRole('row')[1],
+  ).toHaveTextContent('Ready5');
+  expect(run).toEqual(before);
+});
+
+test.each(['missing', 'empty', 'limited'] as const)(
+  'disables navigation for %s inspection traces',
+  (kind) => {
+    const run = sample();
+    if (kind === 'missing') run.result.trace = null;
+    if (kind === 'empty') {
+      run.result.trace!.events = [];
+      run.result.trace!.inspection!.changes = [];
+    }
+    if (kind === 'limited')
+      run.result.trace!.intervals = Array.from(
+        { length: TIMELINE_RENDER_LIMIT + 1 },
+        () => ({ type: 'idle', start: 0, end: 1 }),
+      );
+    render(<CpuInspectionPanel run={run} />);
+    expect(screen.getByRole('button', { name: 'Next event' })).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Previous event' }),
+    ).toBeDisabled();
+    expect(screen.getByText('Initial state', { exact: true })).toBeVisible();
+    if (kind === 'empty')
+      expect(screen.getByText('This trace contains no events.')).toBeVisible();
+  },
+);

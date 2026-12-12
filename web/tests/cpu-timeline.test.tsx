@@ -316,3 +316,26 @@ test('refuses over-budget SVG, legend, and table rendering explicitly without pa
       .segments,
   ).toHaveLength(TIMELINE_RENDER_LIMIT);
 });
+
+test('places the inspected marker on the simulated-time scale without changing full-run intervals', async () => {
+  const value = run();
+  const before = structuredClone(value);
+  const { rerender } = render(<CpuTimeline run={value} inspectedTime={1} />);
+  const marker = () =>
+    screen.getByLabelText('Inspected time marker').querySelector('line')!;
+  const geometry = timelineGeometry(sample, 8);
+  expect(Number(marker().getAttribute('x1'))).toBeCloseTo(geometry.position(1));
+  expect(screen.getByText('Inspected time: 1 simulated ticks')).toBeVisible();
+  rerender(<CpuTimeline run={value} inspectedTime={4} />);
+  expect(Number(marker().getAttribute('x1'))).toBeCloseTo(
+    geometry.ticks.find((tick) => tick.time === 4)!.x,
+  );
+  expect(Number(marker().getAttribute('x2'))).toBeCloseTo(geometry.position(4));
+  const table = await disclose();
+  expect(within(table).getAllByRole('row')).toHaveLength(4);
+  expect(value).toEqual(before);
+  rerender(<CpuTimeline run={value} />);
+  expect(
+    screen.queryByLabelText('Inspected time marker'),
+  ).not.toBeInTheDocument();
+});

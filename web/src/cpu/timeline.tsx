@@ -75,7 +75,13 @@ function TimelineData({ intervals }: { intervals: CpuInterval[] }) {
   );
 }
 
-export function CpuTimeline({ run }: { run?: CompletedRun }) {
+export function CpuTimeline({
+  run,
+  inspectedTime,
+}: {
+  run?: CompletedRun;
+  inspectedTime?: number;
+}) {
   const id = useId();
   if (!run)
     return (
@@ -118,6 +124,12 @@ export function CpuTimeline({ run }: { run?: CompletedRun }) {
           Simulated ticks · intervals [start, end).
         </p>
       </div>
+      {inspectedTime !== undefined && (
+        <p className="text-label font-semibold">
+          Inspected time: {formatMetric(inspectedTime, { format: 'count' })}{' '}
+          simulated ticks
+        </p>
+      )}
       {intervals.length === 0 || run.result.finalTime === 0 ? (
         <p className="text-secondary">
           No CPU intervals to display. The run duration is{' '}
@@ -232,6 +244,34 @@ export function CpuTimeline({ run }: { run?: CompletedRun }) {
                   </g>
                 );
               })}
+              {inspectedTime !== undefined && (
+                <g aria-label="Inspected time marker">
+                  <title>
+                    Inspected time marker at {inspectedTime} simulated ticks
+                  </title>
+                  <line
+                    x1={geometry.position(inspectedTime)}
+                    x2={geometry.position(inspectedTime)}
+                    y1={12}
+                    y2={90}
+                    stroke="var(--surface)"
+                    strokeWidth={5}
+                  />
+                  <line
+                    x1={geometry.position(inspectedTime)}
+                    x2={geometry.position(inspectedTime)}
+                    y1={12}
+                    y2={90}
+                    stroke="var(--primary)"
+                    strokeWidth={2}
+                    strokeDasharray="4 3"
+                  />
+                  <path
+                    d={`M${geometry.position(inspectedTime) - 5} 7h10l-5 7z`}
+                    fill="var(--primary)"
+                  />
+                </g>
+              )}
               <line
                 x1={24}
                 x2={geometry.width - 24}
