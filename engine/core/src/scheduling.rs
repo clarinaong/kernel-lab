@@ -1,10 +1,11 @@
-//! CPU workload inputs and deterministic FCFS execution, serialized with camelCase fields and a `type`-tagged policy.
+//! CPU workload inputs and deterministic FCFS/SJF execution, serialized with camelCase fields and a `type`-tagged policy.
 //!
 //! Deserialization rejects unknown fields and policies, but does not perform semantic
 //! validation. Call [`CpuWorkload::validate`] before using a workload. All times are
 //! integer simulated ticks, independent of wall-clock time and browser APIs.
 
-use std::collections::HashSet;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -433,7 +434,7 @@ impl TraceCollector {
 pub enum ExecutionError {
     /// The workload failed the existing semantic validation rules.
     InvalidInput { errors: Vec<ValidationError> },
-    /// This entry point only executes FCFS, even for an empty workload.
+    /// The selected algorithm is unsupported by the execution entry point.
     UnsupportedAlgorithm { algorithm: Algorithm },
     /// This entry point requires zero context-switch overhead.
     UnsupportedContextSwitchOverhead { context_switch_overhead: u64 },
@@ -443,7 +444,7 @@ pub enum ExecutionError {
         start: u64,
         cpu_burst: u64,
     },
-    /// Internal timestamps are missing or inconsistent with the validated FCFS input.
+    /// Internal timestamps are missing or inconsistent with non-preemptive execution.
     InconsistentProcessState { process_id: String },
     /// Aggregate bookkeeping is inconsistent or a checked metric cannot be represented.
     InvalidAggregateState {},
@@ -456,7 +457,9 @@ impl std::fmt::Display for ExecutionError {
         match self {
             Self::MissingTrace {} => f.write_str("Trace-mode execution returned no history."),
             Self::InvalidInput { .. } => f.write_str("Invalid CPU workload."),
-            Self::UnsupportedAlgorithm { .. } => f.write_str("Only FCFS execution is supported."),
+            Self::UnsupportedAlgorithm { .. } => {
+                f.write_str("The selected algorithm is unsupported by this execution entry point.")
+            }
             Self::UnsupportedContextSwitchOverhead { .. } => {
                 f.write_str("Context-switch overhead must be zero.")
             }
@@ -466,9 +469,9 @@ impl std::fmt::Display for ExecutionError {
             Self::InvalidAggregateState {} => {
                 f.write_str("Aggregate metrics are inconsistent or cannot be represented.")
             }
-            Self::InconsistentProcessState { .. } => {
-                f.write_str("Process timestamps are missing or inconsistent with FCFS execution.")
-            }
+            Self::InconsistentProcessState { .. } => f.write_str(
+                "Process timestamps are missing or inconsistent with non-preemptive execution.",
+            ),
         }
     }
 }
@@ -596,6 +599,23 @@ fn aggregate_metrics(
     })
 }
 
+// Only selection keys differ; arrival handling and execution bookkeeping stay shared.
+#[derive(Clone, Copy)]
+enum SelectionPolicy {
+    Fcfs,
+    Sjf,
+}
+
+impl SelectionPolicy {
+    fn ready_key(self, process: &ProcessInput, index: usize) -> Reverse<(u64, u64, usize)> {
+        let priority = match self {
+            Self::Fcfs => 0,
+            Self::Sjf => process.cpu_burst,
+        };
+        Reverse((priority, process.arrival_time, index))
+    }
+}
+
 /// Executes a validated single-core, non-preemptive FCFS workload with zero overhead.
 /// This compatibility wrapper always collects a full trace and retains its original result shape.
 ///
@@ -641,21 +661,55 @@ pub fn execute_fcfs_with_options(
     workload: &CpuWorkload,
     options: CpuExecutionOptions,
 ) -> Result<CpuExecutionResult, ExecutionError> {
-    execute_fcfs_internal(workload, &mut TraceCollector::new(options.output_mode))
+    execute_cpu_internal(
+        workload,
+        &mut TraceCollector::new(options.output_mode),
+        true,
+    )
 }
 
-fn execute_fcfs_internal(
+/// Executes single-core FCFS or non-preemptive SJF with zero context-switch overhead.
+///
+/// SJF chooses the shortest burst among arrived, unfinished processes whenever the CPU
+/// becomes available. Equal bursts are ordered by arrival time, then original input
+/// order. A process runs to completion even if a shorter job arrives during its burst.
+/// FCFS uses arrival time and input order. Neither policy mutates caller inputs.
+///
+/// Both policies share validation, checked timestamps, per-process and aggregate metrics,
+/// and the trace/summary collection gate. An empty ready queue jumps to the next arrival.
+/// At equal timestamps, completion precedes arrivals in input order, then dispatch;
+/// arrivals during a burst retain their actual timestamps. Summary collects no history.
+/// Time starts at zero; empty workloads finish at zero. Intervals are half-open.
+/// Metrics retain original input order; waiting equals response for both policies.
+/// Other algorithms and nonzero overhead are explicitly unsupported.
+pub fn execute_cpu(
+    workload: &CpuWorkload,
+    options: CpuExecutionOptions,
+) -> Result<CpuExecutionResult, ExecutionError> {
+    execute_cpu_internal(
+        workload,
+        &mut TraceCollector::new(options.output_mode),
+        false,
+    )
+}
+
+fn execute_cpu_internal(
     workload: &CpuWorkload,
     trace: &mut TraceCollector,
+    fcfs_only: bool,
 ) -> Result<CpuExecutionResult, ExecutionError> {
     workload
         .validate()
         .map_err(|errors| ExecutionError::InvalidInput { errors })?;
-    if !matches!(workload.algorithm, Algorithm::Fcfs {}) {
-        return Err(ExecutionError::UnsupportedAlgorithm {
-            algorithm: workload.algorithm.clone(),
-        });
-    }
+    let policy = match (&workload.algorithm, fcfs_only) {
+        (Algorithm::Fcfs {}, _) => SelectionPolicy::Fcfs,
+        (Algorithm::Sjf {}, false) => SelectionPolicy::Sjf,
+        _ => {
+            return Err(ExecutionError::UnsupportedAlgorithm {
+                algorithm: workload.algorithm.clone(),
+            });
+        }
+    };
     if workload.context_switch_overhead != 0 {
         return Err(ExecutionError::UnsupportedContextSwitchOverhead {
             context_switch_overhead: workload.context_switch_overhead,
@@ -672,16 +726,21 @@ fn execute_fcfs_internal(
     };
     let mut timestamps = vec![ProcessTimestamps::default(); workload.processes.len()];
     let mut arrivals = order.iter().peekable();
-    for &index in &order {
-        let process = &workload.processes[index];
-        if run.final_time < process.arrival_time {
-            trace.collect(|history| {
-                history.intervals.push(CpuInterval::Idle {
-                    start: run.final_time,
-                    end: process.arrival_time,
-                })
-            });
-            run.final_time = process.arrival_time;
+    let mut ready = BinaryHeap::new();
+    while !ready.is_empty() || arrivals.peek().is_some() {
+        if ready.is_empty()
+            && let Some(&&next) = arrivals.peek()
+        {
+            let next_arrival = workload.processes[next].arrival_time;
+            if run.final_time < next_arrival {
+                trace.collect(|history| {
+                    history.intervals.push(CpuInterval::Idle {
+                        start: run.final_time,
+                        end: next_arrival,
+                    })
+                });
+                run.final_time = next_arrival;
+            }
         }
         while let Some(&&next) = arrivals.peek() {
             let arriving = &workload.processes[next];
@@ -694,8 +753,13 @@ fn execute_fcfs_internal(
                     time: arriving.arrival_time,
                 })
             });
+            ready.push(policy.ready_key(arriving, next));
             arrivals.next();
         }
+        let Some(Reverse((_, _, index))) = ready.pop() else {
+            break;
+        };
+        let process = &workload.processes[index];
         let start = run.final_time;
         let end = start
             .checked_add(process.cpu_burst)
@@ -730,6 +794,7 @@ fn execute_fcfs_internal(
                     time: arriving.arrival_time,
                 })
             });
+            ready.push(policy.ready_key(arriving, next));
             arrivals.next();
         }
         timestamps[index].completion = Some(end);
@@ -758,7 +823,7 @@ mod tests {
 
     #[test]
     fn summary_execution_never_invokes_history_builders() {
-        let workload = CpuWorkload {
+        let mut workload = CpuWorkload {
             processes: vec![
                 ProcessInput {
                     id: "A".into(),
@@ -779,26 +844,29 @@ mod tests {
             algorithm: Algorithm::Fcfs {},
             context_switch_overhead: 0,
         };
-        let mut summary_collector = TraceCollector::new(CpuOutputMode::Summary);
-        let summary = execute_fcfs_internal(&workload, &mut summary_collector).unwrap();
-        assert_eq!(summary_collector.collections, 0);
-        assert!(summary_collector.history.is_none());
-        assert!(summary.trace.is_none());
-        // A lazy builder would panic if the disabled collection gate invoked it.
-        summary_collector.collect(|_| panic!("Summary execution must not build history."));
+        for algorithm in [Algorithm::Fcfs {}, Algorithm::Sjf {}] {
+            workload.algorithm = algorithm;
+            let mut summary_collector = TraceCollector::new(CpuOutputMode::Summary);
+            let summary = execute_cpu_internal(&workload, &mut summary_collector, false).unwrap();
+            assert_eq!(summary_collector.collections, 0);
+            assert!(summary_collector.history.is_none());
+            assert!(summary.trace.is_none());
+            // A lazy builder would panic if the disabled collection gate invoked it.
+            summary_collector.collect(|_| panic!("Summary execution must not build history."));
 
-        let mut trace_collector = TraceCollector::new(CpuOutputMode::Trace);
-        let trace = execute_fcfs_internal(&workload, &mut trace_collector).unwrap();
-        let history = trace.trace.unwrap();
-        // Nine lifecycle events, three execution intervals, and two idle intervals.
-        assert_eq!(trace_collector.collections, 14);
-        assert_eq!(
-            trace_collector.collections,
-            history.events.len() + history.intervals.len()
-        );
-        assert_eq!(summary.final_time, trace.final_time);
-        assert_eq!(summary.metrics, trace.metrics);
-        assert_eq!(summary.aggregates, trace.aggregates);
+            let mut trace_collector = TraceCollector::new(CpuOutputMode::Trace);
+            let trace = execute_cpu_internal(&workload, &mut trace_collector, false).unwrap();
+            let history = trace.trace.unwrap();
+            // Nine lifecycle events, three execution intervals, and two idle intervals.
+            assert_eq!(trace_collector.collections, 14);
+            assert_eq!(
+                trace_collector.collections,
+                history.events.len() + history.intervals.len()
+            );
+            assert_eq!(summary.final_time, trace.final_time);
+            assert_eq!(summary.metrics, trace.metrics);
+            assert_eq!(summary.aggregates, trace.aggregates);
+        }
     }
 
     #[test]
