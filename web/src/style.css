@@ -1,7 +1,78 @@
 @import 'tailwindcss';
 
+:root {
+  --page: #f8fafc;
+  --surface: #ffffff;
+  --primary: #0f172a;
+  --secondary: #475569;
+  --border: #94a3b8;
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --focus: #1d4ed8;
+  --error: #b91c1c;
+  --warning: #92400e;
+  --success: #166534;
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-primary: var(--primary);
+  --color-secondary: var(--secondary);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-focus: var(--focus);
+  --color-error: var(--error);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
+}
+
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+  --font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
+    monospace;
+  --text-heading: 2rem;
+  --text-heading--line-height: 1.2;
+  --text-heading--font-weight: 600;
+  --text-heading--letter-spacing: -0.025em;
+  --text-body: 1rem;
+  --text-body--line-height: 1.75;
+  --text-label: 0.875rem;
+  --text-label--line-height: 1.5;
+  --text-label--font-weight: 500;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background: var(--page);
+    color: var(--primary);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+  }
+  a {
+    color: var(--accent);
+  }
+  a:hover {
+    color: var(--accent-hover);
+  }
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Apply to future numeric data without changing prose numeral spacing. */
+.numeric-data {
+  font-variant-numeric: tabular-nums;
+}
 :focus-visible {
-  outline: 2px solid #0f172a;
+  outline: 2px solid var(--focus);
   outline-offset: 4px;
 }
 [aria-current='page'] {
@@ -13,7 +84,7 @@
   top: 1rem;
   left: 1rem;
   padding: 0.75rem 1rem;
-  background: white;
+  background: var(--surface);
   transform: translateY(-200%);
 }
 .skip-link:focus {

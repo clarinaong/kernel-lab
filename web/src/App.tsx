@@ -57,7 +57,7 @@ export default function App() {
   }, [route]);
   const page = pages.find((page) => page.path === route);
   return (
-    <div className="min-h-screen bg-slate-50 font-sans text-slate-900">
+    <div className="min-h-screen bg-page font-sans text-primary text-body">
       <a
         className="skip-link"
         href="#main-content"
@@ -68,7 +68,7 @@ export default function App() {
       >
         Skip to content
       </a>
-      <header className="border-b border-slate-200 px-6 py-6 sm:px-8">
+      <header className="border-b border-border px-6 py-6 sm:px-8">
         <div className="mx-auto max-w-5xl">
           <a className="text-xl font-semibold tracking-tight" href="#/">
             KernelLab
@@ -97,14 +97,10 @@ export default function App() {
         tabIndex={-1}
         className="mx-auto max-w-5xl px-6 py-12 sm:px-8"
       >
-        <h1
-          ref={heading}
-          tabIndex={-1}
-          className="text-4xl font-semibold tracking-tight"
-        >
+        <h1 ref={heading} tabIndex={-1} className="text-heading">
           {page?.title ?? 'Page not found'}
         </h1>
-        <p className="mt-5 max-w-prose leading-7 text-slate-700">
+        <p className="mt-5 max-w-prose text-body text-secondary">
           {page?.text ??
             'This destination could not be found. Return home to explore KernelLab.'}
         </p>
