@@ -234,3 +234,45 @@ textarea.field-control {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.comparison-table,
+.comparison-scroll {
+  min-width: 0;
+  max-width: 100%;
+}
+.comparison-scroll {
+  overflow-x: auto;
+  padding: 0.5rem;
+}
+.comparison-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.comparison-table caption {
+  margin-block-end: 0.75rem;
+  text-align: start;
+  font-weight: var(--text-heading--font-weight);
+  overflow-wrap: anywhere;
+}
+.comparison-table th,
+.comparison-table td {
+  min-width: 10rem;
+  max-width: 24rem;
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.comparison-table th {
+  font-weight: var(--text-label--font-weight);
+}
+.comparison-table thead {
+  background: var(--surface);
+  color: var(--secondary);
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+}
+.comparison-table .comparison-number {
+  text-align: end;
+}
