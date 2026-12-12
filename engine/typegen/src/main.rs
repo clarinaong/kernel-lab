@@ -32,6 +32,8 @@ fn declarations() -> String {
     append::<scheduling::CpuEvent>(&mut output, &config);
     append::<scheduling::CpuInterval>(&mut output, &config);
     append::<scheduling::ProcessMetrics>(&mut output, &config);
+    append::<scheduling::LatencyMetrics>(&mut output, &config);
+    append::<scheduling::AggregateMetrics>(&mut output, &config);
     append::<scheduling::CpuRun>(&mut output, &config);
     append::<scheduling::ExecutionError>(&mut output, &config);
     append::<memory::Algorithm>(&mut output, &config);
@@ -227,6 +229,11 @@ mod tests {
         assert!(output.contains("code: SchedulingValidationCode"));
         assert!(output.contains("code: MemoryValidationCode"));
         assert!(output.contains("export type ProcessMetrics"));
+        assert!(output.contains("export type AggregateMetrics"));
+        assert!(output.contains("aggregates: AggregateMetrics"));
+        assert!(output.contains("mean: number | null"));
+        assert!(output.contains("p50: number | null"));
+        assert!(output.contains("p95: number | null"));
         assert!(output.contains("metrics: Array<ProcessMetrics>"));
         for field in [
             "completionTime",

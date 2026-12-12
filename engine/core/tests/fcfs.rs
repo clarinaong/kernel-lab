@@ -1,6 +1,6 @@
 use kernellab_core::scheduling::{
-    Algorithm, CpuEvent, CpuInterval, CpuRun, CpuWorkload, ExecutionError, MAX_SAFE_INTEGER,
-    ProcessInput, ProcessMetrics, execute_fcfs,
+    AggregateMetrics, Algorithm, CpuEvent, CpuInterval, CpuRun, CpuWorkload, ExecutionError,
+    MAX_SAFE_INTEGER, ProcessInput, ProcessMetrics, execute_fcfs,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -86,6 +86,7 @@ fn empty_workload_ends_at_zero() {
             events: vec![],
             intervals: vec![],
             metrics: vec![],
+            aggregates: AggregateMetrics::default(),
             final_time: 0
         }
     );
@@ -105,6 +106,13 @@ fn single_process_preserves_identifier_and_has_no_empty_intervals() {
             ],
             "intervals": [{"type":"execution", "processId":" P α ", "start":0, "end":3}],
             "finalTime":3,
+            "aggregates":{
+                "completedProcesses":1,"totalDuration":3,"busyTime":3,"idleTime":0,
+                "cpuUtilization":1.0,"throughput":1.0/3.0,
+                "waiting":{"mean":0.0,"p50":0,"p95":0},
+                "turnaround":{"mean":3.0,"p50":3,"p95":3},
+                "response":{"mean":0.0,"p50":0,"p95":0}
+            },
             "metrics":[{"processId":" P α ", "completionTime":3, "turnaroundTime":3, "waitingTime":0, "responseTime":0}]
         })
     );
@@ -159,6 +167,13 @@ fn unsorted_arrivals_ties_nonpreemption_completion_boundary_and_idle_gaps() {
                 {"type":"execution", "processId":"F", "start":20, "end":21}
             ],
             "finalTime":21,
+            "aggregates":{
+                "completedProcesses":6,"totalDuration":21,"busyTime":11,"idleTime":10,
+                "cpuUtilization":11.0/21.0,"throughput":6.0/21.0,
+                "waiting":{"mean":17.0/6.0,"p50":3,"p95":6},
+                "turnaround":{"mean":28.0/6.0,"p50":5,"p95":7},
+                "response":{"mean":17.0/6.0,"p50":3,"p95":6}
+            },
             "metrics":[
                 {"processId":"B", "completionTime":9, "turnaroundTime":6, "waitingTime":4, "responseTime":4},
                 {"processId":"D", "completionTime":11, "turnaroundTime":4, "waitingTime":3, "responseTime":3},

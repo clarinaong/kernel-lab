@@ -291,9 +291,51 @@ pub struct ProcessMetrics {
     pub response_time: u64,
 }
 
+/// Latency statistics in simulated ticks across completed processes.
+/// Empty distributions serialize all three fields as `null`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LatencyMetrics {
+    /// Arithmetic mean, using a checked wide integer sum before floating-point division.
+    pub mean: Option<f64>,
+    /// Nearest-rank 50th percentile: ascending sample at one-based rank ceil(50 * count / 100).
+    pub p50: Option<u64>,
+    /// Nearest-rank 95th percentile: ascending sample at one-based rank ceil(95 * count / 100).
+    pub p95: Option<u64>,
+}
+
+/// CPU statistics over time zero through final completion, including all idle time.
+/// Counts, durations, utilization, and throughput are zero for an empty workload;
+/// its latency distributions contain `null` means and percentiles.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AggregateMetrics {
+    /// Number of completed processes.
+    pub completed_processes: u64,
+    /// Final completion timestamp in simulated ticks, or zero when empty.
+    pub total_duration: u64,
+    /// Sum of executed CPU bursts in simulated ticks.
+    pub busy_time: u64,
+    /// Total duration minus busy time in simulated ticks.
+    pub idle_time: u64,
+    /// Busy time divided by total duration, as a fraction in [0, 1]; zero when empty.
+    pub cpu_utilization: f64,
+    /// Completed processes per simulated tick; zero when empty. No seconds conversion.
+    pub throughput: f64,
+    /// Waiting-time mean and nearest-rank percentiles in simulated ticks.
+    pub waiting: LatencyMetrics,
+    /// Turnaround-time mean and nearest-rank percentiles in simulated ticks.
+    pub turnaround: LatencyMetrics,
+    /// Response-time mean and nearest-rank percentiles in simulated ticks.
+    pub response: LatencyMetrics,
+}
+
 /// A completed run, with chronological events and contiguous CPU intervals from zero.
-/// An empty workload has no events, intervals, or metrics and a final time of zero.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// An empty workload has no events, intervals, or per-process metrics, zero final time,
+/// and zero aggregates with null latency statistics.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CpuRun {
@@ -302,6 +344,8 @@ pub struct CpuRun {
     pub final_time: u64,
     /// One metrics record per process, in original workload input order.
     pub metrics: Vec<ProcessMetrics>,
+    /// Aggregate CPU and latency statistics over the entire observation window.
+    pub aggregates: AggregateMetrics,
 }
 
 /// Execution failures; validation always precedes execution support checks.
@@ -329,6 +373,8 @@ pub enum ExecutionError {
     },
     /// Internal timestamps are missing or inconsistent with the validated FCFS input.
     InconsistentProcessState { process_id: String },
+    /// Aggregate bookkeeping is inconsistent or a checked metric cannot be represented.
+    InvalidAggregateState {},
 }
 
 impl std::fmt::Display for ExecutionError {
@@ -341,6 +387,9 @@ impl std::fmt::Display for ExecutionError {
             }
             Self::TimestampOverflow { .. } => {
                 f.write_str("Execution timestamp exceeds the JavaScript maximum safe integer.")
+            }
+            Self::InvalidAggregateState {} => {
+                f.write_str("Aggregate metrics are inconsistent or cannot be represented.")
             }
             Self::InconsistentProcessState { .. } => {
                 f.write_str("Process timestamps are missing or inconsistent with FCFS execution.")
@@ -389,6 +438,89 @@ fn process_metrics(
     })
 }
 
+fn latency_metrics(mut samples: Vec<u64>) -> Result<LatencyMetrics, ExecutionError> {
+    if samples.is_empty() {
+        return Ok(LatencyMetrics::default());
+    }
+    let invalid = || ExecutionError::InvalidAggregateState {};
+    let sum = samples.iter().try_fold(0_u128, |sum, &sample| {
+        if sample > MAX_SAFE_INTEGER {
+            return Err(invalid());
+        }
+        sum.checked_add(u128::from(sample)).ok_or_else(invalid)
+    })?;
+    let count = samples.len() as u128;
+    let mean = sum as f64 / count as f64;
+    if !mean.is_finite() {
+        return Err(invalid());
+    }
+    samples.sort_unstable();
+    let percentile = |percent: u128| -> Result<u64, ExecutionError> {
+        let rank = count
+            .checked_mul(percent)
+            .ok_or_else(invalid)?
+            .div_ceil(100);
+        let index =
+            usize::try_from(rank.checked_sub(1).ok_or_else(invalid)?).map_err(|_| invalid())?;
+        samples.get(index).copied().ok_or_else(invalid)
+    };
+    Ok(LatencyMetrics {
+        mean: Some(mean),
+        p50: Some(percentile(50)?),
+        p95: Some(percentile(95)?),
+    })
+}
+
+fn aggregate_metrics(
+    workload: &CpuWorkload,
+    metrics: &[ProcessMetrics],
+    total_duration: u64,
+) -> Result<AggregateMetrics, ExecutionError> {
+    let invalid = || ExecutionError::InvalidAggregateState {};
+    let completed_processes = u64::try_from(metrics.len()).map_err(|_| invalid())?;
+    if metrics.len() != workload.processes.len()
+        || completed_processes > MAX_SAFE_INTEGER
+        || total_duration > MAX_SAFE_INTEGER
+        || (metrics.is_empty() != (total_duration == 0))
+    {
+        return Err(invalid());
+    }
+    let busy = workload.processes.iter().try_fold(0_u128, |sum, process| {
+        sum.checked_add(u128::from(process.cpu_burst))
+            .ok_or_else(invalid)
+    })?;
+    let busy_time = u64::try_from(busy).map_err(|_| invalid())?;
+    // Busy time is bounded by the safe-integer observation window.
+    let idle_time = total_duration.checked_sub(busy_time).ok_or_else(invalid)?;
+    let (cpu_utilization, throughput) = if total_duration == 0 {
+        (0.0, 0.0)
+    } else {
+        (
+            busy_time as f64 / total_duration as f64,
+            completed_processes as f64 / total_duration as f64,
+        )
+    };
+    if !cpu_utilization.is_finite() || !throughput.is_finite() {
+        return Err(invalid());
+    }
+    Ok(AggregateMetrics {
+        completed_processes,
+        total_duration,
+        busy_time,
+        idle_time,
+        cpu_utilization,
+        throughput,
+        waiting: latency_metrics(metrics.iter().map(|metric| metric.waiting_time).collect())?,
+        turnaround: latency_metrics(
+            metrics
+                .iter()
+                .map(|metric| metric.turnaround_time)
+                .collect(),
+        )?,
+        response: latency_metrics(metrics.iter().map(|metric| metric.response_time).collect())?,
+    })
+}
+
 /// Executes a validated single-core, non-preemptive FCFS workload with zero overhead.
 ///
 /// Time starts at zero. Processes run to completion in arrival order, breaking ties
@@ -402,7 +534,8 @@ fn process_metrics(
 /// addition is checked against both integer overflow and [`MAX_SAFE_INTEGER`].
 /// Metrics use dispatch and completion timestamps recorded during execution, without
 /// replaying events, and are returned in original workload input order.
-/// Sorting takes O(n log n) time, followed by O(n) event processing and storage;
+/// Aggregates use workload inputs and per-process metrics, without replaying events.
+/// Sorting the schedule and latency samples takes O(n log n) time with O(n) storage;
 /// execution never iterates over simulated ticks or repeatedly scans all processes.
 pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
     workload
@@ -426,6 +559,7 @@ pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
         intervals: Vec::new(),
         final_time: 0,
         metrics: Vec::new(),
+        aggregates: AggregateMetrics::default(),
     };
     let mut timestamps = vec![ProcessTimestamps::default(); workload.processes.len()];
     let mut arrivals = order.iter().peekable();
@@ -492,6 +626,7 @@ pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
         .zip(timestamps)
         .map(|(process, timestamps)| process_metrics(process, timestamps))
         .collect::<Result<_, _>>()?;
+    run.aggregates = aggregate_metrics(workload, &run.metrics, run.final_time)?;
     Ok(run)
 }
 

@@ -122,21 +122,89 @@ waitingTime: number,
 responseTime: number, };
 
 /**
+ * Latency statistics in simulated ticks across completed processes.
+ * Empty distributions serialize all three fields as `null`.
+ */
+
+export type LatencyMetrics = {
+/**
+ * Arithmetic mean, using a checked wide integer sum before floating-point division.
+ */
+mean: number | null,
+/**
+ * Nearest-rank 50th percentile: ascending sample at one-based rank ceil(50 * count / 100).
+ */
+p50: number | null,
+/**
+ * Nearest-rank 95th percentile: ascending sample at one-based rank ceil(95 * count / 100).
+ */
+p95: number | null, };
+
+/**
+ * CPU statistics over time zero through final completion, including all idle time.
+ * Counts, durations, utilization, and throughput are zero for an empty workload;
+ * its latency distributions contain `null` means and percentiles.
+ */
+
+export type AggregateMetrics = {
+/**
+ * Number of completed processes.
+ */
+completedProcesses: number,
+/**
+ * Final completion timestamp in simulated ticks, or zero when empty.
+ */
+totalDuration: number,
+/**
+ * Sum of executed CPU bursts in simulated ticks.
+ */
+busyTime: number,
+/**
+ * Total duration minus busy time in simulated ticks.
+ */
+idleTime: number,
+/**
+ * Busy time divided by total duration, as a fraction in [0, 1]; zero when empty.
+ */
+cpuUtilization: number,
+/**
+ * Completed processes per simulated tick; zero when empty. No seconds conversion.
+ */
+throughput: number,
+/**
+ * Waiting-time mean and nearest-rank percentiles in simulated ticks.
+ */
+waiting: LatencyMetrics,
+/**
+ * Turnaround-time mean and nearest-rank percentiles in simulated ticks.
+ */
+turnaround: LatencyMetrics,
+/**
+ * Response-time mean and nearest-rank percentiles in simulated ticks.
+ */
+response: LatencyMetrics, };
+
+/**
  * A completed run, with chronological events and contiguous CPU intervals from zero.
- * An empty workload has no events, intervals, or metrics and a final time of zero.
+ * An empty workload has no events, intervals, or per-process metrics, zero final time,
+ * and zero aggregates with null latency statistics.
  */
 
 export type CpuRun = { events: Array<CpuEvent>, intervals: Array<CpuInterval>, finalTime: number,
 /**
  * One metrics record per process, in original workload input order.
  */
-metrics: Array<ProcessMetrics>, };
+metrics: Array<ProcessMetrics>,
+/**
+ * Aggregate CPU and latency statistics over the entire observation window.
+ */
+aggregates: AggregateMetrics, };
 
 /**
  * Execution failures; validation always precedes execution support checks.
  */
 
-export type SchedulingExecutionError = { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, } | { "type": "inconsistentProcessState", processId: string, };
+export type SchedulingExecutionError = { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, } | { "type": "inconsistentProcessState", processId: string, } | { "type": "invalidAggregateState", };
 
 /**
  * Page replacement policy, serialized as an object such as `{"type":"fifo"}`.
