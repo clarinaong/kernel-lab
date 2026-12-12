@@ -21,3 +21,6 @@ modules.order
 node_modules/
 /web/dist/
 *.tsbuildinfo
+
+# wasm-pack output (shared Rust-generated types remain tracked)
+/web/src/generated/wasm/

@@ -76,7 +76,7 @@ pub struct CpuWorkload {
 }
 
 /// A semantic validation issue addressed by an RFC 6901 JSON Pointer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(rename = "SchedulingValidationError"))]
 pub struct ValidationError {
@@ -87,7 +87,7 @@ pub struct ValidationError {
 }
 
 /// Reasons a workload is semantically invalid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(rename = "SchedulingValidationCode"))]
 pub enum ValidationCode {

@@ -42,7 +42,7 @@ pub struct MemoryWorkload {
 }
 
 /// A semantic validation issue, following the CPU input error structure.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(rename = "MemoryValidationError"))]
 pub struct ValidationError {
@@ -53,7 +53,7 @@ pub struct ValidationError {
 }
 
 /// Reasons page replacement inputs are semantically invalid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(rename = "MemoryValidationCode"))]
 pub enum ValidationCode {

@@ -25,7 +25,9 @@
     "check:rust": "npm run check:rust:format && npm run check:rust:lint && npm run test:rust && npm run build:rust",
     "lint": "eslint web eslint.config.mjs prettier.config.mjs --max-warnings 0",
     "format:check": "prettier --check \"web/**/*.{js,jsx,ts,tsx,mjs,cjs,json,css,html}\" package.json eslint.config.mjs prettier.config.mjs",
-    "format": "prettier --write \"web/**/*.{js,jsx,ts,tsx,mjs,cjs,json,css,html}\" package.json eslint.config.mjs prettier.config.mjs"
+    "format": "prettier --write \"web/**/*.{js,jsx,ts,tsx,mjs,cjs,json,css,html}\" package.json eslint.config.mjs prettier.config.mjs",
+    "build:wasm": "node scripts/wasm.mjs build",
+    "test:wasm": "node scripts/wasm.mjs test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -35,6 +37,7 @@
     "eslint-plugin-react-refresh": "0.5.8",
     "globals": "17.15.0",
     "prettier": "3.10.2",
-    "typescript-eslint": "8.75.0"
+    "typescript-eslint": "8.75.0",
+    "wasm-pack": "0.13.1"
   }
 }

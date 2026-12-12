@@ -33,6 +33,11 @@ fn declarations() -> String {
     append::<memory::MemoryWorkload>(&mut output, &config);
     append::<memory::ValidationCode>(&mut output, &config);
     append::<memory::ValidationError>(&mut output, &config);
+    append::<kernellab_wasm::ValidationResult<scheduling::CpuWorkload, scheduling::ValidationError>>(
+        &mut output,
+        &config,
+    );
+    append::<kernellab_wasm::MalformedInput>(&mut output, &config);
     output
         .lines()
         .map(str::trim_end)

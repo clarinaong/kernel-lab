@@ -127,3 +127,15 @@ field: string,
  * Machine-readable reason, with a human-readable [`ValidationCode::message`].
  */
 code: MemoryValidationCode, };
+
+/**
+ * Validation outcome. Only valid inputs are returned, with optional values normalized.
+ */
+
+export type ValidationResult<T, E> = { "status": "valid", input: T, } | { "status": "invalid", errors: Array<E>, } | { "status": "malformed", error: MalformedInput, };
+
+/**
+ * Deserialization failure; message is diagnostic text, not a stable error code.
+ */
+
+export type MalformedInput = { message: string, };

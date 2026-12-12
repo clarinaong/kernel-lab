@@ -1,0 +1,168 @@
+#![cfg(target_arch = "wasm32")]
+
+use kernellab_wasm::{validate_cpu_input, validate_memory_input};
+use serde_json::{Value, json};
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_test::*;
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+fn cpu(input: &str) -> Value {
+    shape(validate_cpu_input(js_sys::eval(input).unwrap().unchecked_into()).into())
+}
+
+fn memory(input: &str) -> Value {
+    shape(validate_memory_input(js_sys::eval(input).unwrap().unchecked_into()).into())
+}
+
+fn shape(result: JsValue) -> Value {
+    // Inspect actual JS objects through JSON, rather than deserializing back into
+    // Rust types (which could hide undefined/null and enum representation errors).
+    serde_json::from_str(
+        &js_sys::JSON::stringify(&result)
+            .unwrap()
+            .as_string()
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+fn malformed(result: Value) {
+    assert_eq!(result["status"], "malformed");
+    assert_eq!(result.as_object().unwrap().len(), 2);
+    assert_eq!(result["error"].as_object().unwrap().len(), 1);
+    assert!(!result["error"]["message"].as_str().unwrap().is_empty());
+}
+
+#[wasm_bindgen_test]
+fn valid_inputs_preserve_order_and_number_values() {
+    for policy in ["fcfs", "sjf", "srtf"] {
+        let input = format!(
+            r#"({{processes:[{{id:'p',arrivalTime:0,cpuBurst:1}}],algorithm:{{type:'{policy}'}},contextSwitchOverhead:0}})"#
+        );
+        assert_eq!(
+            cpu(&input),
+            json!({"status":"valid","input":{
+                "processes":[{"id":"p","arrivalTime":0,"cpuBurst":1}],
+                "algorithm":{"type":policy},"contextSwitchOverhead":0
+            }})
+        );
+    }
+    assert_eq!(
+        cpu("({processes:[],algorithm:{type:'roundRobin',timeQuantum:2},contextSwitchOverhead:0})")
+            ["status"],
+        "valid"
+    );
+    for policy in ["fifo", "lru", "optimal", "clock"] {
+        assert_eq!(
+            memory(&format!(
+                "({{algorithm:{{type:'{policy}'}},frameCount:3,references:[2,0,2]}})"
+            )),
+            json!({"status":"valid","input":{"algorithm":{"type":policy},"frameCount":3,"references":[2,0,2]}})
+        );
+    }
+}
+
+#[wasm_bindgen_test]
+fn semantic_failures_have_core_codes_and_field_paths() {
+    assert_eq!(
+        cpu(
+            "({processes:[{id:' ',arrivalTime:0,cpuBurst:0}],algorithm:{type:'roundRobin',timeQuantum:0},contextSwitchOverhead:0})"
+        ),
+        json!({
+            "status":"invalid","errors":[
+                {"field":"/processes/0/id","code":"BlankIdentifier"},
+                {"field":"/processes/0/cpuBurst","code":"MustBePositive"},
+                {"field":"/algorithm/timeQuantum","code":"MustBePositive"}
+            ]
+        })
+    );
+    assert_eq!(
+        memory("({algorithm:{type:'fifo'},frameCount:0,references:[]})"),
+        json!({"status":"invalid","errors":[{"field":"/frameCount","code":"MustBePositive"}]})
+    );
+}
+
+#[wasm_bindgen_test]
+fn malformed_values_and_unsupported_policies_are_data() {
+    for input in [
+        "null",
+        "undefined",
+        "42",
+        "({})",
+        "({processes:[],algorithm:{type:'unknown'},contextSwitchOverhead:0})",
+        "({processes:[],algorithm:{type:'fcfs',extra:1},contextSwitchOverhead:0})",
+        "({processes:[],algorithm:{type:'fcfs'},contextSwitchOverhead:0,extra:1})",
+        "({processes:[{id:'p',arrivalTime:0,cpuBurst:1,extra:1}],algorithm:{type:'fcfs'},contextSwitchOverhead:0})",
+    ] {
+        malformed(cpu(input));
+    }
+    for input in [
+        "null",
+        "({})",
+        "({algorithm:{type:'unknown'},frameCount:1,references:[]})",
+        "({algorithm:{type:'fifo'},frameCount:1,references:['1']})",
+        "({algorithm:{type:'fifo'},frameCount:1,references:[],extra:1})",
+    ] {
+        malformed(memory(input));
+    }
+}
+
+#[wasm_bindgen_test]
+fn safe_integer_boundaries_and_total_bursts() {
+    let max = 9_007_199_254_740_991_u64;
+    assert_eq!(
+        memory(
+            "({algorithm:{type:'fifo'},frameCount:9007199254740991,references:[0,9007199254740991]})"
+        ),
+        json!({"status":"valid","input":{"algorithm":{"type":"fifo"},"frameCount":max,"references":[0,max]}})
+    );
+    assert_eq!(
+        cpu(
+            "({processes:[{id:'p',arrivalTime:9007199254740991,cpuBurst:9007199254740991}],algorithm:{type:'roundRobin',timeQuantum:9007199254740991},contextSwitchOverhead:9007199254740991})"
+        )["input"]["processes"][0]["cpuBurst"],
+        max
+    );
+    for number in ["9007199254740992", "-1", "1.5", "NaN", "Infinity"] {
+        malformed(memory(&format!(
+            "({{algorithm:{{type:'fifo'}},frameCount:{number},references:[]}})"
+        )));
+        malformed(cpu(&format!(
+            "({{processes:[],algorithm:{{type:'roundRobin',timeQuantum:{number}}},contextSwitchOverhead:0}})"
+        )));
+    }
+    // BigInt is accepted by serde-wasm-bindgen, but still passes core range checks.
+    assert_eq!(
+        memory("({algorithm:{type:'fifo'},frameCount:1,references:[9007199254740992n]})"),
+        json!({"status":"invalid","errors":[{"field":"/references/0","code":"ExceedsMaxSafeInteger"}]})
+    );
+    let result = cpu(
+        "({processes:[{id:'a',arrivalTime:0,cpuBurst:9007199254740991},{id:'b',arrivalTime:0,cpuBurst:1}],algorithm:{type:'fcfs'},contextSwitchOverhead:0})",
+    );
+    assert_eq!(
+        result,
+        json!({"status":"invalid","errors":[{"field":"/processes","code":"TotalBurstExceedsMaxSafeInteger"}]})
+    );
+}
+
+#[wasm_bindgen_test]
+fn optional_fields_normalize_to_explicit_null_or_number() {
+    for optional in [
+        "",
+        ",priorityBoostInterval:null",
+        ",priorityBoostInterval:undefined",
+    ] {
+        assert_eq!(
+            cpu(&format!(
+                "({{processes:[],algorithm:{{type:'mlfq',timeQuantums:[1,2]{optional}}},contextSwitchOverhead:0}})"
+            )),
+            json!({"status":"valid","input":{"processes":[],"algorithm":{"type":"mlfq","timeQuantums":[1,2],"priorityBoostInterval":null},"contextSwitchOverhead":0}})
+        );
+    }
+    assert_eq!(
+        cpu(
+            "({processes:[],algorithm:{type:'mlfq',timeQuantums:[1],priorityBoostInterval:3},contextSwitchOverhead:0})"
+        )["input"]["algorithm"]["priorityBoostInterval"],
+        3
+    );
+}
