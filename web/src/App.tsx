@@ -3,6 +3,7 @@ import type { ThemePreference } from './theme';
 import { Select } from './components/controls';
 import { EmptyState } from './components/states';
 import { CpuScreen } from './cpu/screen';
+import { MemoryScreen } from './memory/screen';
 
 const pages = [
   {
@@ -21,8 +22,7 @@ const pages = [
     path: '/memory',
     title: 'Page Replacement',
     label: 'Page Replacement',
-    text: 'Page replacement simulations are not yet available.',
-    unavailable: true,
+    text: 'Configure and run a page replacement simulation.',
   },
   {
     path: '/experiments',
@@ -135,6 +135,8 @@ export default function App() {
         </h1>
         {page?.path === '/cpu' ? (
           <CpuScreen />
+        ) : page?.path === '/memory' ? (
+          <MemoryScreen />
         ) : page?.unavailable ? (
           <div className="mt-5">
             <EmptyState heading="Not yet available" description={page.text} />
