@@ -1,0 +1,104 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install pinned npm
+        run: npm install --global "npm@$(node -p "require('./package.json').engines.npm")"
+
+      - name: Install dependencies and pinned wasm-pack
+        run: npm ci
+
+      # Reads Rust, components, and WASM target from rust-toolchain.toml;
+      # caches Cargo dependencies and build output through Swatinem/rust-cache.
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+
+      - name: Check Rust
+        run: npm run check:rust
+
+      - name: Check generated TypeScript consistency
+        run: npm run types:check
+
+      - name: Build WASM and check binding declarations
+        run: npm run build:wasm
+
+      - name: Check frontend
+        run: |
+          npm run lint
+          npm run format:check
+          npm run typecheck
+          npm test
+
+      - name: Install Chrome and matching ChromeDriver
+        id: chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+          install-chromedriver: true
+          install-dependencies: true
+
+      - name: Test WASM in headless Chrome
+        env:
+          CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
+          CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}
+          WASM_BINDGEN_TEST_WEBDRIVER_JSON: ${{ runner.temp }}/kernellab-webdriver.json
+        run: |
+          node -e 'require("node:fs").writeFileSync(process.env.WASM_BINDGEN_TEST_WEBDRIVER_JSON, JSON.stringify({"goog:chromeOptions": {binary: process.env.CHROME_BINARY}}))'
+          npm run test:wasm
+
+      - name: Install Playwright Chromium and system dependencies
+        run: npm exec --workspace web -- playwright install --with-deps chromium
+
+      # WASM was built above. Ignore lifecycle hooks to reuse it while still
+      # running the full build script and Playwright's production server builds.
+      - name: Build production frontend with existing WASM
+        env:
+          npm_config_ignore_scripts: 'true'
+        run: npm run build
+
+      - name: Test worker integration
+        env:
+          npm_config_ignore_scripts: 'true'
+        run: npm run test:browser
+
+      - name: Test worker integration with non-root base
+        env:
+          npm_config_ignore_scripts: 'true'
+          KERNELLAB_TEST_NESTED_BASE: '1'
+        run: npm run test:browser
+
+      - name: Upload browser failure reports and traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-failure-diagnostics
+          path: |
+            web/playwright-report/
+            web/test-results/
+          if-no-files-found: ignore
+          retention-days: 3
