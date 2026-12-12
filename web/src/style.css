@@ -223,3 +223,14 @@ textarea.field-control {
   /* Leave room for focus outlines on caller-provided interactive content. */
   padding: 0.5rem;
 }
+
+.metric-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 1.5rem;
+}
+.metric-group,
+.metric-display {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
