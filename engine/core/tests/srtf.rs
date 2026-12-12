@@ -68,8 +68,9 @@ fn execute(input: &CpuWorkload) -> CpuExecutionResult {
         assert_eq!(executed, process.cpu_burst);
     }
     for interval in &history.intervals {
-        let (CpuInterval::Execution { start, end, .. } | CpuInterval::Idle { start, end }) =
-            interval;
+        let (CpuInterval::Execution { start, end, .. }
+        | CpuInterval::Idle { start, end }
+        | CpuInterval::ContextSwitch { start, end }) = interval;
         assert!(start < end);
     }
     for result in [&trace, &summary] {
@@ -106,6 +107,9 @@ fn intervals(run: &CpuExecutionResult) -> Vec<(&str, u64, u64)> {
                 end,
             } => (process_id.as_str(), *start, *end),
             CpuInterval::Idle { start, end } => ("idle", *start, *end),
+            CpuInterval::ContextSwitch { .. } => {
+                panic!("Zero-overhead runs must not collect switching intervals.")
+            }
         })
         .collect()
 }
@@ -182,6 +186,8 @@ fn known_case_preempts_and_resumes_with_correct_metrics_and_events() {
             total_duration: 14,
             busy_time: 14,
             idle_time: 0,
+            context_switch_time: 0,
+            context_switch_count: 4,
             cpu_utilization: 1.0,
             throughput: 3.0 / 14.0,
             waiting: latency(8.0 / 3.0, 2, 6),
@@ -387,16 +393,6 @@ fn validation_support_and_overflow_errors_match_in_both_modes() {
         errors: invalid.validate().unwrap_err(),
     };
     let mut cases = vec![(invalid, expected)];
-    for processes in [vec![], vec![("P", 0, 1)]] {
-        let mut overhead = workload(&processes);
-        overhead.context_switch_overhead = 1;
-        cases.push((
-            overhead,
-            ExecutionError::UnsupportedContextSwitchOverhead {
-                context_switch_overhead: 1,
-            },
-        ));
-    }
     {
         let algorithm = Algorithm::Mlfq {
             time_quantums: vec![1],

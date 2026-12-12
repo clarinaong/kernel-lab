@@ -78,6 +78,9 @@ fn intervals(run: &CpuExecutionResult) -> Vec<(&str, u64, u64)> {
                 end,
             } => (process_id.as_str(), *start, *end),
             CpuInterval::Idle { start, end } => ("idle", *start, *end),
+            CpuInterval::ContextSwitch { .. } => {
+                panic!("Zero-overhead runs must not collect switching intervals.")
+            }
         })
         .collect()
 }
@@ -204,6 +207,8 @@ fn known_sjf_case_is_nonpreemptive_with_chronological_arrivals() {
             total_duration: 12,
             busy_time: 12,
             idle_time: 0,
+            context_switch_time: 0,
+            context_switch_count: 3,
             cpu_utilization: 1.0,
             throughput: 4.0 / 12.0,
             waiting: latency(4.0, 4, 7),
@@ -300,7 +305,9 @@ fn arrivals_at_completion_are_emitted_before_selecting_the_next_job() {
             | CpuEvent::Dispatch { time, .. }
             | CpuEvent::Completion { time, .. }
             | CpuEvent::Preemption { time, .. }
-            | CpuEvent::QuantumExpiration { time, .. } => *time == 6,
+            | CpuEvent::QuantumExpiration { time, .. }
+            | CpuEvent::ContextSwitchStart { time, .. }
+            | CpuEvent::ContextSwitchEnd { time } => *time == 6,
         })
         .cloned()
         .collect();
@@ -385,14 +392,6 @@ fn invalid_inputs_overhead_unsupported_algorithms_and_timestamp_overflow() {
         errors: invalid.validate().unwrap_err(),
     };
     let mut cases = vec![(invalid, expected)];
-    let mut overhead = workload(&[]);
-    overhead.context_switch_overhead = 1;
-    cases.push((
-        overhead,
-        ExecutionError::UnsupportedContextSwitchOverhead {
-            context_switch_overhead: 1,
-        },
-    ));
     {
         let algorithm = Algorithm::Mlfq {
             time_quantums: vec![1],

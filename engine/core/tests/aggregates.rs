@@ -44,6 +44,9 @@ fn execute(input: &CpuWorkload) -> CpuRun {
         match interval {
             CpuInterval::Execution { start, end, .. } => busy += end - start,
             CpuInterval::Idle { start, end } => idle += end - start,
+            CpuInterval::ContextSwitch { .. } => {
+                panic!("Zero-overhead runs must not collect switching intervals.")
+            }
         }
     }
     assert_eq!((aggregate.busy_time, aggregate.idle_time), (busy, idle));
@@ -77,7 +80,7 @@ fn empty_aggregates_have_zero_totals_and_null_distributions() {
     assert_eq!(
         serde_json::to_value(&run.aggregates).unwrap(),
         json!({
-            "completedProcesses":0,"totalDuration":0,"busyTime":0,"idleTime":0,
+            "completedProcesses":0,"totalDuration":0,"busyTime":0,"idleTime":0,"contextSwitchTime":0,"contextSwitchCount":0,
             "cpuUtilization":0.0,"throughput":0.0,
             "waiting":{"mean":null,"p50":null,"p95":null},
             "turnaround":{"mean":null,"p50":null,"p95":null},
@@ -98,6 +101,8 @@ fn single_process_observation_includes_initial_idle_time() {
                 total_duration: duration,
                 busy_time: 5,
                 idle_time: arrival,
+                context_switch_time: 0,
+                context_switch_count: 0,
                 cpu_utilization: 5.0 / duration as f64,
                 throughput: 1.0 / duration as f64,
                 waiting: latency(0.0, 0, 0),
@@ -122,6 +127,8 @@ fn known_continuously_busy_workload_and_unsorted_input() {
                 total_duration: 8,
                 busy_time: 8,
                 idle_time: 0,
+                context_switch_time: 0,
+                context_switch_count: 2,
                 cpu_utilization: 1.0,
                 throughput: 3.0 / 8.0,
                 waiting: latency(3.0, 4, 5),
@@ -142,6 +149,8 @@ fn idle_gaps_and_repeated_values() {
             total_duration: 22,
             busy_time: 6,
             idle_time: 16,
+            context_switch_time: 0,
+            context_switch_count: 0,
             cpu_utilization: 6.0 / 22.0,
             throughput: 3.0 / 22.0,
             waiting: latency(0.0, 0, 0),

@@ -76,8 +76,9 @@ fn execute(input: &CpuWorkload) -> CpuExecutionResult {
         assert_eq!(executed, process.cpu_burst);
     }
     for interval in &history.intervals {
-        let (CpuInterval::Execution { start, end, .. } | CpuInterval::Idle { start, end }) =
-            interval;
+        let (CpuInterval::Execution { start, end, .. }
+        | CpuInterval::Idle { start, end }
+        | CpuInterval::ContextSwitch { start, end }) = interval;
         assert!(start < end);
     }
     for _ in 0..3 {
@@ -114,6 +115,9 @@ fn intervals(run: &CpuExecutionResult) -> Vec<(&str, u64, u64)> {
                 end,
             } => (process_id.as_str(), *start, *end),
             CpuInterval::Idle { start, end } => ("idle", *start, *end),
+            CpuInterval::ContextSwitch { .. } => {
+                panic!("Zero-overhead runs must not collect switching intervals.")
+            }
         })
         .collect()
 }
@@ -204,6 +208,8 @@ fn known_case_has_fifo_slices_boundary_order_and_correct_metrics() {
             total_duration: 9,
             busy_time: 9,
             idle_time: 0,
+            context_switch_time: 0,
+            context_switch_count: 5,
             cpu_utilization: 1.0,
             throughput: 3.0 / 9.0,
             waiting: latency(10.0 / 3.0, 4, 4),
@@ -395,16 +401,6 @@ fn invalid_quantum_overhead_mlfq_and_timestamp_overflow_errors() {
         }
     }
     let mut cases = Vec::new();
-    for overhead in [1, MAX_SAFE_INTEGER] {
-        let mut input = workload(2, &[]);
-        input.context_switch_overhead = overhead;
-        cases.push((
-            input,
-            ExecutionError::UnsupportedContextSwitchOverhead {
-                context_switch_overhead: overhead,
-            },
-        ));
-    }
     let mut mlfq = workload(2, &[]);
     mlfq.algorithm = Algorithm::Mlfq {
         time_quantums: vec![1, 2],

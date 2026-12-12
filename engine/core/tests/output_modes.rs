@@ -132,16 +132,6 @@ fn validation_and_support_errors_are_identical_in_both_modes() {
             );
         }
     }
-    for processes in [vec![], vec![("P", 0, 1)]] {
-        let mut input = workload(&processes);
-        input.context_switch_overhead = 1;
-        assert_eq!(
-            assert_equivalent_error(&input),
-            ExecutionError::UnsupportedContextSwitchOverhead {
-                context_switch_overhead: 1,
-            }
-        );
-    }
 }
 
 #[test]

@@ -107,7 +107,7 @@ fn single_process_preserves_identifier_and_has_no_empty_intervals() {
             "intervals": [{"type":"execution", "processId":" P α ", "start":0, "end":3}],
             "finalTime":3,
             "aggregates":{
-                "completedProcesses":1,"totalDuration":3,"busyTime":3,"idleTime":0,
+                "completedProcesses":1,"totalDuration":3,"busyTime":3,"idleTime":0,"contextSwitchTime":0,"contextSwitchCount":0,
                 "cpuUtilization":1.0,"throughput":1.0/3.0,
                 "waiting":{"mean":0.0,"p50":0,"p95":0},
                 "turnaround":{"mean":3.0,"p50":3,"p95":3},
@@ -168,7 +168,7 @@ fn unsorted_arrivals_ties_nonpreemption_completion_boundary_and_idle_gaps() {
             ],
             "finalTime":21,
             "aggregates":{
-                "completedProcesses":6,"totalDuration":21,"busyTime":11,"idleTime":10,
+                "completedProcesses":6,"totalDuration":21,"busyTime":11,"idleTime":10,"contextSwitchTime":0,"contextSwitchCount":4,
                 "cpuUtilization":11.0/21.0,"throughput":6.0/21.0,
                 "waiting":{"mean":17.0/6.0,"p50":3,"p95":6},
                 "turnaround":{"mean":28.0/6.0,"p50":5,"p95":7},
@@ -276,16 +276,10 @@ fn validation_precedes_support_checks_and_errors_round_trip() {
     for overhead in [1, MAX_SAFE_INTEGER] {
         let mut input = workload(&[]);
         input.context_switch_overhead = overhead;
-        assert_eq!(input.validate(), Ok(()));
-        let expected = ExecutionError::UnsupportedContextSwitchOverhead {
-            context_switch_overhead: overhead,
-        };
-        assert_eq!(execute_fcfs(&input), Err(expected.clone()));
-        assert_eq!(
-            serde_json::to_value(&expected).unwrap(),
-            json!({"type":"unsupportedContextSwitchOverhead", "contextSwitchOverhead":overhead})
-        );
-        round_trip(&expected);
+        let run = execute_fcfs(&input).unwrap();
+        assert_eq!(run.final_time, 0);
+        assert_eq!(run.aggregates.context_switch_time, 0);
+        assert_eq!(run.aggregates.context_switch_count, 0);
     }
 }
 

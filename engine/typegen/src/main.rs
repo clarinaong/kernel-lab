@@ -241,6 +241,12 @@ mod tests {
         assert!(output.contains("\"type\": \"preemption\""));
         assert!(output.contains("remainingTime: number"));
         assert!(output.contains("\"type\": \"quantumExpiration\""));
+        for tag in ["contextSwitchStart", "contextSwitchEnd", "contextSwitch"] {
+            assert!(output.contains(&format!("\"type\": \"{tag}\"")));
+        }
+        assert!(output.contains("fromProcessId: string"));
+        assert!(output.contains("contextSwitchTime: number"));
+        assert!(output.contains("contextSwitchCount: number"));
         assert!(output.contains("aggregates: AggregateMetrics"));
         assert!(output.contains("mean: number | null"));
         assert!(output.contains("p50: number | null"));

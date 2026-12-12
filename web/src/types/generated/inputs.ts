@@ -87,18 +87,21 @@ code: SchedulingValidationCode, };
  * If arrivals cause SRTF preemption, all arrivals precede preemption, then dispatch.
  * At Round Robin slice boundaries, completion precedes arrivals, then (if unfinished)
  * quantum expiration and requeueing, then dispatch. Completion never emits expiration.
+ * Positive switching follows completion/expiration/preemption. Switch-end precedes
+ * arrivals at that exact timestamp, then dispatch; earlier arrivals keep their times.
  */
 
-export type CpuEvent = { "type": "arrival", processId: string, time: number, } | { "type": "dispatch", processId: string, time: number, } | { "type": "completion", processId: string, time: number, } | { "type": "preemption", processId: string, time: number, remainingTime: number, } | { "type": "quantumExpiration", processId: string, time: number, remainingTime: number, };
+export type CpuEvent = { "type": "arrival", processId: string, time: number, } | { "type": "dispatch", processId: string, time: number, } | { "type": "completion", processId: string, time: number, } | { "type": "preemption", processId: string, time: number, remainingTime: number, } | { "type": "quantumExpiration", processId: string, time: number, remainingTime: number, } | { "type": "contextSwitchStart", fromProcessId: string, time: number, } | { "type": "contextSwitchEnd", time: number, };
 
 /**
  * A nonempty half-open CPU interval `[start, end)`.
  */
 
-export type CpuInterval = { "type": "execution", processId: string, start: number, end: number, } | { "type": "idle", start: number, end: number, };
+export type CpuInterval = { "type": "execution", processId: string, start: number, end: number, } | { "type": "idle", start: number, end: number, } | { "type": "contextSwitch", start: number, end: number, };
 
 /**
- * Per-process metrics for CPU-only, zero-overhead scheduling, in integer simulated ticks.
+ * Per-process metrics for CPU-only scheduling, in integer simulated ticks.
+ * Waiting and response include switching experienced after arrival.
  */
 
 export type ProcessMetrics = {
@@ -163,9 +166,18 @@ totalDuration: number,
  */
 busyTime: number,
 /**
- * Total duration minus busy time in simulated ticks.
+ * Ticks with no ready/running process or switch: duration minus busy and switch time.
  */
 idleTime: number,
+/**
+ * Total ticks spent switching, excluding useful CPU work and idle time.
+ */
+contextSwitchTime: number,
+/**
+ * Direct changes between distinct processes, including switches with zero overhead.
+ * Initial dispatch, dispatch after idle, same-process slices, and final completion do not count.
+ */
+contextSwitchCount: number,
 /**
  * Busy time divided by total duration, as a fraction in [0, 1]; zero when empty.
  */
@@ -234,7 +246,7 @@ export type CpuExecutionResult = { trace: CpuTrace | null, finalTime: number, me
  * Execution failures; validation always precedes execution support checks.
  */
 
-export type SchedulingExecutionError = { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, } | { "type": "inconsistentProcessState", processId: string, } | { "type": "invalidAggregateState", } | { "type": "missingTrace", };
+export type SchedulingExecutionError = { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, } | { "type": "contextSwitchOverflow", start: number, contextSwitchOverhead: number, } | { "type": "inconsistentProcessState", processId: string, } | { "type": "invalidAggregateState", } | { "type": "missingTrace", };
 
 /**
  * Page replacement policy, serialized as an object such as `{"type":"fifo"}`.

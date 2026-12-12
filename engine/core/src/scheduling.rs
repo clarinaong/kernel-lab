@@ -6,6 +6,9 @@
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet, VecDeque};
+use std::iter::Peekable;
+use std::ops::Bound;
+use std::slice::Iter;
 
 use serde::{Deserialize, Serialize};
 
@@ -240,6 +243,8 @@ impl CpuWorkload {
 /// If arrivals cause SRTF preemption, all arrivals precede preemption, then dispatch.
 /// At Round Robin slice boundaries, completion precedes arrivals, then (if unfinished)
 /// quantum expiration and requeueing, then dispatch. Completion never emits expiration.
+/// Positive switching follows completion/expiration/preemption. Switch-end precedes
+/// arrivals at that exact timestamp, then dispatch; earlier arrivals keep their times.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(
@@ -267,6 +272,10 @@ pub enum CpuEvent {
         time: u64,
         remaining_time: u64,
     },
+    /// Positive overhead starts after this outgoing process; the incoming job is not reserved.
+    ContextSwitchStart { from_process_id: String, time: u64 },
+    /// Positive overhead ends before same-time arrivals and incoming-process selection.
+    ContextSwitchEnd { time: u64 },
 }
 
 /// A nonempty half-open CPU interval `[start, end)`.
@@ -287,9 +296,12 @@ pub enum CpuInterval {
     },
     /// No process is ready; the CPU remains idle until the next arrival.
     Idle { start: u64, end: u64 },
+    /// Switching occupies the CPU without executing a burst; this is not idle time.
+    ContextSwitch { start: u64, end: u64 },
 }
 
-/// Per-process metrics for CPU-only, zero-overhead scheduling, in integer simulated ticks.
+/// Per-process metrics for CPU-only scheduling, in integer simulated ticks.
+/// Waiting and response include switching experienced after arrival.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -334,8 +346,13 @@ pub struct AggregateMetrics {
     pub total_duration: u64,
     /// Sum of executed CPU bursts in simulated ticks.
     pub busy_time: u64,
-    /// Total duration minus busy time in simulated ticks.
+    /// Ticks with no ready/running process or switch: duration minus busy and switch time.
     pub idle_time: u64,
+    /// Total ticks spent switching, excluding useful CPU work and idle time.
+    pub context_switch_time: u64,
+    /// Direct changes between distinct processes, including switches with zero overhead.
+    /// Initial dispatch, dispatch after idle, same-process slices, and final completion do not count.
+    pub context_switch_count: u64,
     /// Busy time divided by total duration, as a fraction in [0, 1]; zero when empty.
     pub cpu_utilization: f64,
     /// Completed processes per simulated tick; zero when empty. No seconds conversion.
@@ -451,13 +468,18 @@ pub enum ExecutionError {
     InvalidInput { errors: Vec<ValidationError> },
     /// The selected algorithm is unsupported by the execution entry point.
     UnsupportedAlgorithm { algorithm: Algorithm },
-    /// This entry point requires zero context-switch overhead.
+    /// Retained for serialization compatibility; implemented policies now support overhead.
     UnsupportedContextSwitchOverhead { context_switch_overhead: u64 },
     /// Completing this burst would exceed the JavaScript safe-integer timestamp limit.
     TimestampOverflow {
         process_id: String,
         start: u64,
         cpu_burst: u64,
+    },
+    /// Completing a context switch would exceed the JavaScript safe-integer timestamp limit.
+    ContextSwitchOverflow {
+        start: u64,
+        context_switch_overhead: u64,
     },
     /// Internal timestamps or executed duration are missing or inconsistent.
     InconsistentProcessState { process_id: String },
@@ -477,6 +499,9 @@ impl std::fmt::Display for ExecutionError {
             }
             Self::UnsupportedContextSwitchOverhead { .. } => {
                 f.write_str("Context-switch overhead must be zero.")
+            }
+            Self::ContextSwitchOverflow { .. } => {
+                f.write_str("Context-switch timestamp exceeds the JavaScript maximum safe integer.")
             }
             Self::TimestampOverflow { .. } => {
                 f.write_str("Execution timestamp exceeds the JavaScript maximum safe integer.")
@@ -572,12 +597,16 @@ fn aggregate_metrics(
     workload: &CpuWorkload,
     metrics: &[ProcessMetrics],
     total_duration: u64,
+    context_switch_time: u64,
+    context_switch_count: u64,
 ) -> Result<AggregateMetrics, ExecutionError> {
     let invalid = || ExecutionError::InvalidAggregateState {};
     let completed_processes = u64::try_from(metrics.len()).map_err(|_| invalid())?;
     if metrics.len() != workload.processes.len()
         || completed_processes > MAX_SAFE_INTEGER
         || total_duration > MAX_SAFE_INTEGER
+        || context_switch_time > MAX_SAFE_INTEGER
+        || context_switch_count > MAX_SAFE_INTEGER
         || (metrics.is_empty() != (total_duration == 0))
     {
         return Err(invalid());
@@ -588,7 +617,10 @@ fn aggregate_metrics(
     })?;
     let busy_time = u64::try_from(busy).map_err(|_| invalid())?;
     // Busy time is bounded by the safe-integer observation window.
-    let idle_time = total_duration.checked_sub(busy_time).ok_or_else(invalid)?;
+    let idle_time = total_duration
+        .checked_sub(busy_time)
+        .and_then(|nonbusy| nonbusy.checked_sub(context_switch_time))
+        .ok_or_else(invalid)?;
     let (cpu_utilization, throughput) = if total_duration == 0 {
         (0.0, 0.0)
     } else {
@@ -605,6 +637,8 @@ fn aggregate_metrics(
         total_duration,
         busy_time,
         idle_time,
+        context_switch_time,
+        context_switch_count,
         cpu_utilization,
         throughput,
         waiting: latency_metrics(metrics.iter().map(|metric| metric.waiting_time).collect())?,
@@ -684,6 +718,13 @@ impl ReadyQueue {
         }
     }
 
+    fn peek(&self) -> Option<usize> {
+        match self {
+            Self::Priority(queue) => queue.peek().map(|Reverse((_, _, index))| *index),
+            Self::Fifo(queue) => queue.front().copied(),
+        }
+    }
+
     fn pop(&mut self) -> Option<usize> {
         match self {
             Self::Priority(queue) => queue.pop().map(|Reverse((_, _, index))| index),
@@ -706,7 +747,38 @@ impl ReadyQueue {
     }
 }
 
-/// Executes a validated single-core, non-preemptive FCFS workload with zero overhead.
+// A single arrival admission path preserves ordering during execution and switching.
+fn admit_arrivals(
+    workload: &CpuWorkload,
+    arrivals: &mut Peekable<Iter<'_, usize>>,
+    remaining: &[u64],
+    ready: &mut ReadyQueue,
+    policy: SelectionPolicy,
+    trace: &mut TraceCollector,
+    cutoff: Bound<u64>,
+) {
+    while let Some(&&next) = arrivals.peek() {
+        let arriving = &workload.processes[next];
+        let arrived = match cutoff {
+            Bound::Included(time) => arriving.arrival_time <= time,
+            Bound::Excluded(time) => arriving.arrival_time < time,
+            Bound::Unbounded => true,
+        };
+        if !arrived {
+            break;
+        }
+        trace.collect(|history| {
+            history.events.push(CpuEvent::Arrival {
+                process_id: arriving.id.clone(),
+                time: arriving.arrival_time,
+            })
+        });
+        ready.push(policy, arriving, next, remaining[next]);
+        arrivals.next();
+    }
+}
+
+/// Executes a validated single-core, non-preemptive FCFS workload with configured overhead.
 /// This compatibility wrapper always collects a full trace and retains its original result shape.
 ///
 /// Time starts at zero. Processes run to completion in arrival order, breaking ties
@@ -716,7 +788,7 @@ impl ReadyQueue {
 /// Intervals are half-open `[start, end)` and never empty. An empty workload ends at zero.
 ///
 /// All input validation runs first, including future policy configuration checks.
-/// Other policies and nonzero overhead are then rejected explicitly. Timestamp
+/// Other policies are then rejected explicitly. Switch accounting matches [`execute_cpu`]. Timestamp
 /// addition is checked against both integer overflow and [`MAX_SAFE_INTEGER`].
 /// Metrics use dispatch and completion timestamps recorded during execution, without
 /// replaying events, and are returned in original workload input order.
@@ -758,7 +830,7 @@ pub fn execute_fcfs_with_options(
     )
 }
 
-/// Executes single-core FCFS, SJF, SRTF, or Round Robin with zero context-switch overhead.
+/// Executes single-core FCFS, SJF, SRTF, or Round Robin with configured context-switch overhead.
 ///
 /// SJF chooses the shortest burst among arrived, unfinished processes whenever the CPU
 /// becomes available. Equal bursts are ordered by arrival time, then original input
@@ -786,7 +858,18 @@ pub fn execute_fcfs_with_options(
 /// Time starts at zero; empty workloads finish at zero. Intervals are half-open.
 /// Metrics retain original input order. For FCFS and SJF, waiting equals response;
 /// for SRTF and Round Robin, waiting also includes time spent ready between CPU segments.
-/// Other algorithms and nonzero overhead are explicitly unsupported.
+/// A direct change between distinct processes counts one context switch, even with
+/// zero overhead. Initial dispatch, dispatch after genuine idle, consecutive slices of
+/// the same process, and final completion incur no switch. A completion with a same-time
+/// arrival does not create idle time. Positive overhead emits start/end events and a
+/// distinct switch interval; no burst or quantum is consumed while switching.
+/// Arrivals join the ready queue during overhead. The incoming job is selected only
+/// after switch-end and arrivals at that timestamp, without reserving it beforehand
+/// or charging again if a preferred arrival changes the selection. SRTF requeues its
+/// outgoing job before switching. Round Robin's quantum starts at actual dispatch.
+/// Waiting and response include overhead after arrival. Duration equals useful busy
+/// time plus idle time plus switch time; utilization and throughput use that duration.
+/// MLFQ remains unsupported.
 pub fn execute_cpu(
     workload: &CpuWorkload,
     options: CpuExecutionOptions,
@@ -819,11 +902,6 @@ fn execute_cpu_internal(
             });
         }
     };
-    if workload.context_switch_overhead != 0 {
-        return Err(ExecutionError::UnsupportedContextSwitchOverhead {
-            context_switch_overhead: workload.context_switch_overhead,
-        });
-    }
 
     let mut order: Vec<usize> = (0..workload.processes.len()).collect();
     order.sort_unstable_by_key(|&index| (workload.processes[index].arrival_time, index));
@@ -841,6 +919,9 @@ fn execute_cpu_internal(
         .collect();
     let mut arrivals = order.iter().peekable();
     let mut ready = ReadyQueue::new(policy);
+    let mut previous: Option<usize> = None;
+    let mut context_switch_time = 0_u64;
+    let mut context_switch_count = 0_u64;
     while !ready.is_empty() || arrivals.peek().is_some() {
         if ready.is_empty()
             && let Some(&&next) = arrivals.peek()
@@ -854,25 +935,78 @@ fn execute_cpu_internal(
                     })
                 });
                 run.final_time = next_arrival;
+                previous = None;
             }
         }
-        while let Some(&&next) = arrivals.peek() {
-            let arriving = &workload.processes[next];
-            if arriving.arrival_time > run.final_time {
-                break;
+        admit_arrivals(
+            workload,
+            &mut arrivals,
+            &remaining,
+            &mut ready,
+            policy,
+            trace,
+            Bound::Included(run.final_time),
+        );
+        if let Some(outgoing) = previous
+            && ready.peek().is_some_and(|incoming| incoming != outgoing)
+        {
+            context_switch_count = context_switch_count
+                .checked_add(1)
+                .filter(|&count| count <= MAX_SAFE_INTEGER)
+                .ok_or(ExecutionError::InvalidAggregateState {})?;
+            let overhead = workload.context_switch_overhead;
+            if overhead > 0 {
+                let start = run.final_time;
+                let end = start
+                    .checked_add(overhead)
+                    .filter(|&time| time <= MAX_SAFE_INTEGER)
+                    .ok_or(ExecutionError::ContextSwitchOverflow {
+                        start,
+                        context_switch_overhead: overhead,
+                    })?;
+                context_switch_time = context_switch_time
+                    .checked_add(overhead)
+                    .filter(|&time| time <= MAX_SAFE_INTEGER)
+                    .ok_or(ExecutionError::InvalidAggregateState {})?;
+                trace.collect(|history| {
+                    history.events.push(CpuEvent::ContextSwitchStart {
+                        from_process_id: workload.processes[outgoing].id.clone(),
+                        time: start,
+                    })
+                });
+                admit_arrivals(
+                    workload,
+                    &mut arrivals,
+                    &remaining,
+                    &mut ready,
+                    policy,
+                    trace,
+                    Bound::Excluded(end),
+                );
+                run.final_time = end;
+                trace.collect(|history| {
+                    history
+                        .intervals
+                        .push(CpuInterval::ContextSwitch { start, end });
+                    history
+                        .events
+                        .push(CpuEvent::ContextSwitchEnd { time: end });
+                });
+                admit_arrivals(
+                    workload,
+                    &mut arrivals,
+                    &remaining,
+                    &mut ready,
+                    policy,
+                    trace,
+                    Bound::Included(end),
+                );
             }
-            trace.collect(|history| {
-                history.events.push(CpuEvent::Arrival {
-                    process_id: arriving.id.clone(),
-                    time: arriving.arrival_time,
-                })
-            });
-            ready.push(policy, arriving, next, remaining[next]);
-            arrivals.next();
         }
         let Some(index) = ready.pop() else {
             break;
         };
+        previous = Some(index);
         let process = &workload.processes[index];
         let segment_start = run.final_time;
         let slice_duration = policy.slice_duration(remaining[index]);
@@ -924,20 +1058,15 @@ fn execute_cpu_internal(
                 break;
             }
             // Admit the entire batch before preemption or Round Robin requeueing.
-            while let Some(&&next) = arrivals.peek() {
-                let arriving = &workload.processes[next];
-                if arriving.arrival_time > next_time {
-                    break;
-                }
-                trace.collect(|history| {
-                    history.events.push(CpuEvent::Arrival {
-                        process_id: arriving.id.clone(),
-                        time: arriving.arrival_time,
-                    });
-                });
-                ready.push(policy, arriving, next, remaining[next]);
-                arrivals.next();
-            }
+            admit_arrivals(
+                workload,
+                &mut arrivals,
+                &remaining,
+                &mut ready,
+                policy,
+                trace,
+                Bound::Included(next_time),
+            );
             if next_time == slice_end {
                 trace.collect(|history| {
                     history.intervals.push(CpuInterval::Execution {
@@ -978,7 +1107,13 @@ fn execute_cpu_internal(
         .zip(timestamps)
         .map(|(process, timestamps)| process_metrics(process, timestamps))
         .collect::<Result<_, _>>()?;
-    run.aggregates = aggregate_metrics(workload, &run.metrics, run.final_time)?;
+    run.aggregates = aggregate_metrics(
+        workload,
+        &run.metrics,
+        run.final_time,
+        context_switch_time,
+        context_switch_count,
+    )?;
     run.trace = trace.history.take();
     Ok(run)
 }
@@ -986,6 +1121,31 @@ fn execute_cpu_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aggregate_switch_duration_rejects_inconsistent_or_unsafe_totals() {
+        let workload = CpuWorkload {
+            processes: vec![ProcessInput {
+                id: "P".into(),
+                arrival_time: 0,
+                cpu_burst: 1,
+            }],
+            algorithm: Algorithm::Fcfs {},
+            context_switch_overhead: 0,
+        };
+        let run = execute_fcfs(&workload).unwrap();
+        for (duration, switch_time, switch_count) in [
+            (1, 1, 1),
+            (MAX_SAFE_INTEGER, MAX_SAFE_INTEGER, 1),
+            (MAX_SAFE_INTEGER, MAX_SAFE_INTEGER + 1, 1),
+            (1, 0, MAX_SAFE_INTEGER + 1),
+        ] {
+            assert_eq!(
+                aggregate_metrics(&workload, &run.metrics, duration, switch_time, switch_count),
+                Err(ExecutionError::InvalidAggregateState {})
+            );
+        }
+    }
 
     #[test]
     fn summary_execution_never_invokes_history_builders() {
@@ -1017,23 +1177,27 @@ mod tests {
             Algorithm::RoundRobin { time_quantum: 2 },
         ] {
             workload.algorithm = algorithm;
-            let mut summary_collector = TraceCollector::new(CpuOutputMode::Summary);
-            let summary = execute_cpu_internal(&workload, &mut summary_collector, false).unwrap();
-            assert_eq!(summary_collector.collections, 0);
-            assert!(summary_collector.history.is_none());
-            assert!(summary.trace.is_none());
-            // A lazy builder would panic if the disabled collection gate invoked it.
-            summary_collector.collect(|_| panic!("Summary execution must not build history."));
+            for overhead in [0, 2] {
+                workload.context_switch_overhead = overhead;
+                let mut summary_collector = TraceCollector::new(CpuOutputMode::Summary);
+                let summary =
+                    execute_cpu_internal(&workload, &mut summary_collector, false).unwrap();
+                assert_eq!(summary_collector.collections, 0);
+                assert!(summary_collector.history.is_none());
+                assert!(summary.trace.is_none());
+                // A lazy builder would panic if the disabled collection gate invoked it.
+                summary_collector.collect(|_| panic!("Summary execution must not build history."));
 
-            let mut trace_collector = TraceCollector::new(CpuOutputMode::Trace);
-            let trace = execute_cpu_internal(&workload, &mut trace_collector, false).unwrap();
-            let history = trace.trace.unwrap();
-            assert!(!history.events.is_empty());
-            assert!(!history.intervals.is_empty());
-            assert!(trace_collector.collections > 0);
-            assert_eq!(summary.final_time, trace.final_time);
-            assert_eq!(summary.metrics, trace.metrics);
-            assert_eq!(summary.aggregates, trace.aggregates);
+                let mut trace_collector = TraceCollector::new(CpuOutputMode::Trace);
+                let trace = execute_cpu_internal(&workload, &mut trace_collector, false).unwrap();
+                let history = trace.trace.unwrap();
+                assert!(!history.events.is_empty());
+                assert!(!history.intervals.is_empty());
+                assert!(trace_collector.collections > 0);
+                assert_eq!(summary.final_time, trace.final_time);
+                assert_eq!(summary.metrics, trace.metrics);
+                assert_eq!(summary.aggregates, trace.aggregates);
+            }
         }
     }
 
