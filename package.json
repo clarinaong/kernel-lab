@@ -44,5 +44,10 @@
     "prettier": "3.10.2",
     "typescript-eslint": "8.75.0",
     "wasm-pack": "0.13.1"
+  },
+  "overrides": {
+    "recharts": {
+      "react-is": "19.3.1"
+    }
   }
 }
