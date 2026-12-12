@@ -29,6 +29,10 @@ fn declarations() -> String {
     append::<scheduling::CpuWorkload>(&mut output, &config);
     append::<scheduling::ValidationCode>(&mut output, &config);
     append::<scheduling::ValidationError>(&mut output, &config);
+    append::<scheduling::CpuEvent>(&mut output, &config);
+    append::<scheduling::CpuInterval>(&mut output, &config);
+    append::<scheduling::CpuRun>(&mut output, &config);
+    append::<scheduling::ExecutionError>(&mut output, &config);
     append::<memory::Algorithm>(&mut output, &config);
     append::<memory::MemoryWorkload>(&mut output, &config);
     append::<memory::ValidationCode>(&mut output, &config);

@@ -1,4 +1,4 @@
-//! CPU workload inputs, serialized with camelCase fields and a `type`-tagged policy.
+//! CPU workload inputs and deterministic FCFS execution, serialized with camelCase fields and a `type`-tagged policy.
 //!
 //! Deserialization rejects unknown fields and policies, but does not perform semantic
 //! validation. Call [`CpuWorkload::validate`] before using a workload. All times are
@@ -76,7 +76,7 @@ pub struct CpuWorkload {
 }
 
 /// A semantic validation issue addressed by an RFC 6901 JSON Pointer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(rename = "SchedulingValidationError"))]
 pub struct ValidationError {
@@ -87,7 +87,7 @@ pub struct ValidationError {
 }
 
 /// Reasons a workload is semantically invalid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(rename = "SchedulingValidationCode"))]
 pub enum ValidationCode {
@@ -231,4 +231,191 @@ impl CpuWorkload {
             Err(errors)
         }
     }
+}
+
+/// A process lifecycle event. Times are integer simulated ticks.
+///
+/// At equal timestamps, completion precedes arrivals (in input order), then dispatch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum CpuEvent {
+    /// A process enters the ready queue at its supplied arrival time.
+    Arrival { process_id: String, time: u64 },
+    /// A ready process starts its uninterrupted CPU burst.
+    Dispatch { process_id: String, time: u64 },
+    /// A process finishes its entire CPU burst.
+    Completion { process_id: String, time: u64 },
+}
+
+/// A nonempty half-open CPU interval `[start, end)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum CpuInterval {
+    /// The named process exclusively occupies the single CPU.
+    Execution {
+        process_id: String,
+        start: u64,
+        end: u64,
+    },
+    /// No process is ready; the CPU remains idle until the next arrival.
+    Idle { start: u64, end: u64 },
+}
+
+/// A completed run, with chronological events and contiguous CPU intervals from zero.
+/// An empty workload has no events or intervals and a final time of zero.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CpuRun {
+    pub events: Vec<CpuEvent>,
+    pub intervals: Vec<CpuInterval>,
+    pub final_time: u64,
+}
+
+/// Execution failures; validation always precedes execution support checks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(rename = "SchedulingExecutionError"))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ExecutionError {
+    /// The workload failed the existing semantic validation rules.
+    InvalidInput { errors: Vec<ValidationError> },
+    /// This entry point only executes FCFS, even for an empty workload.
+    UnsupportedAlgorithm { algorithm: Algorithm },
+    /// This entry point requires zero context-switch overhead.
+    UnsupportedContextSwitchOverhead { context_switch_overhead: u64 },
+    /// Completing this burst would exceed the JavaScript safe-integer timestamp limit.
+    TimestampOverflow {
+        process_id: String,
+        start: u64,
+        cpu_burst: u64,
+    },
+}
+
+impl std::fmt::Display for ExecutionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidInput { .. } => f.write_str("Invalid CPU workload."),
+            Self::UnsupportedAlgorithm { .. } => f.write_str("Only FCFS execution is supported."),
+            Self::UnsupportedContextSwitchOverhead { .. } => {
+                f.write_str("Context-switch overhead must be zero.")
+            }
+            Self::TimestampOverflow { .. } => {
+                f.write_str("Execution timestamp exceeds the JavaScript maximum safe integer.")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ExecutionError {}
+
+/// Executes a validated single-core, non-preemptive FCFS workload with zero overhead.
+///
+/// Time starts at zero. Processes run to completion in arrival order, breaking ties
+/// by original input order, without modifying the workload. Idle time jumps to the
+/// next arrival. Arrivals during a burst are recorded at their actual timestamps;
+/// at equal times completion comes first, then arrivals in input order, then dispatch.
+/// Intervals are half-open `[start, end)` and never empty. An empty workload ends at zero.
+///
+/// All input validation runs first, including future policy configuration checks.
+/// Other policies and nonzero overhead are then rejected explicitly. Timestamp
+/// addition is checked against both integer overflow and [`MAX_SAFE_INTEGER`].
+/// Sorting takes O(n log n) time, followed by O(n) event processing and storage;
+/// execution never iterates over simulated ticks or repeatedly scans all processes.
+pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
+    workload
+        .validate()
+        .map_err(|errors| ExecutionError::InvalidInput { errors })?;
+    if !matches!(workload.algorithm, Algorithm::Fcfs {}) {
+        return Err(ExecutionError::UnsupportedAlgorithm {
+            algorithm: workload.algorithm.clone(),
+        });
+    }
+    if workload.context_switch_overhead != 0 {
+        return Err(ExecutionError::UnsupportedContextSwitchOverhead {
+            context_switch_overhead: workload.context_switch_overhead,
+        });
+    }
+
+    let mut order: Vec<usize> = (0..workload.processes.len()).collect();
+    order.sort_unstable_by_key(|&index| (workload.processes[index].arrival_time, index));
+    let mut run = CpuRun {
+        events: Vec::new(),
+        intervals: Vec::new(),
+        final_time: 0,
+    };
+    let mut arrivals = order.iter().peekable();
+    for &index in &order {
+        let process = &workload.processes[index];
+        if run.final_time < process.arrival_time {
+            run.intervals.push(CpuInterval::Idle {
+                start: run.final_time,
+                end: process.arrival_time,
+            });
+            run.final_time = process.arrival_time;
+        }
+        while let Some(&&next) = arrivals.peek() {
+            let arriving = &workload.processes[next];
+            if arriving.arrival_time > run.final_time {
+                break;
+            }
+            run.events.push(CpuEvent::Arrival {
+                process_id: arriving.id.clone(),
+                time: arriving.arrival_time,
+            });
+            arrivals.next();
+        }
+        let start = run.final_time;
+        let end = start
+            .checked_add(process.cpu_burst)
+            .filter(|&time| time <= MAX_SAFE_INTEGER)
+            .ok_or_else(|| ExecutionError::TimestampOverflow {
+                process_id: process.id.clone(),
+                start,
+                cpu_burst: process.cpu_burst,
+            })?;
+        run.events.push(CpuEvent::Dispatch {
+            process_id: process.id.clone(),
+            time: start,
+        });
+        run.intervals.push(CpuInterval::Execution {
+            process_id: process.id.clone(),
+            start,
+            end,
+        });
+        while let Some(&&next) = arrivals.peek() {
+            let arriving = &workload.processes[next];
+            if arriving.arrival_time >= end {
+                break;
+            }
+            run.events.push(CpuEvent::Arrival {
+                process_id: arriving.id.clone(),
+                time: arriving.arrival_time,
+            });
+            arrivals.next();
+        }
+        run.events.push(CpuEvent::Completion {
+            process_id: process.id.clone(),
+            time: end,
+        });
+        run.final_time = end;
+    }
+    Ok(run)
 }

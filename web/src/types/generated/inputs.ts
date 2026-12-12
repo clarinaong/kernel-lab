@@ -81,6 +81,33 @@ field: string,
 code: SchedulingValidationCode, };
 
 /**
+ * A process lifecycle event. Times are integer simulated ticks.
+ *
+ * At equal timestamps, completion precedes arrivals (in input order), then dispatch.
+ */
+
+export type CpuEvent = { "type": "arrival", processId: string, time: number, } | { "type": "dispatch", processId: string, time: number, } | { "type": "completion", processId: string, time: number, };
+
+/**
+ * A nonempty half-open CPU interval `[start, end)`.
+ */
+
+export type CpuInterval = { "type": "execution", processId: string, start: number, end: number, } | { "type": "idle", start: number, end: number, };
+
+/**
+ * A completed run, with chronological events and contiguous CPU intervals from zero.
+ * An empty workload has no events or intervals and a final time of zero.
+ */
+
+export type CpuRun = { events: Array<CpuEvent>, intervals: Array<CpuInterval>, finalTime: number, };
+
+/**
+ * Execution failures; validation always precedes execution support checks.
+ */
+
+export type SchedulingExecutionError = { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, };
+
+/**
  * Page replacement policy, serialized as an object such as `{"type":"fifo"}`.
  * All variants reject additional fields and carry no policy-specific options.
  */
