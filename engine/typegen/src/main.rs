@@ -53,6 +53,8 @@ fn declarations() -> String {
     append::<memory::ValidationCode>(&mut output, &config);
     append::<memory::ValidationError>(&mut output, &config);
     append::<memory::ReferenceOutcome>(&mut output, &config);
+    append::<memory::ClockEvent>(&mut output, &config);
+    append::<memory::ClockState>(&mut output, &config);
     append::<memory::MemoryEvent>(&mut output, &config);
     append::<memory::OccupiedFrame>(&mut output, &config);
     append::<memory::MemoryMetrics>(&mut output, &config);

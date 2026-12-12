@@ -390,6 +390,20 @@ code: MemoryValidationCode, };
 export type ReferenceOutcome = "hit" | "fault";
 
 /**
+ * Clock delta: hand positions bracket the reference, cleared slots follow scan
+ * order, and the accessed slot ends with its reference bit set.
+ */
+
+export type ClockEvent = { handBefore: number, handAfter: number, clearedFrames: Array<number>, referenceBit: boolean, };
+
+/**
+ * Clock starts at hand zero with no occupied bits. Bits are indexed by stable
+ * occupied frame indices only; unused configured frames consume no storage.
+ */
+
+export type ClockState = { hand: number, referenceBits: Array<boolean>, };
+
+/**
  * One compact frame delta, in original reference order, without a frame snapshot.
  * Reference indices are zero-based positions, never elapsed CPU time.
  * On a fault, replace `frame_index` with `page`; on a hit, frames are unchanged.
@@ -399,7 +413,7 @@ export type MemoryEvent = { referenceIndex: number, page: number, outcome: Refer
 /**
  * `None` serializes as null for hits and faults filling an empty frame.
  */
-evictedPage: number | null, };
+evictedPage: number | null, clock?: ClockEvent, };
 
 /**
  * An occupied slot with a stable zero-based index. Page zero is an ordinary page.
@@ -434,7 +448,7 @@ export type MemoryExecutionOptions = { outputMode: CpuOutputMode, };
  * distinct from Some(empty events) for a collected empty trace.
  */
 
-export type MemoryExecutionResult = { events: Array<MemoryEvent> | null, finalFrames: Array<OccupiedFrame>, metrics: MemoryMetrics, };
+export type MemoryExecutionResult = { clock?: ClockState, events: Array<MemoryEvent> | null, finalFrames: Array<OccupiedFrame>, metrics: MemoryMetrics, };
 
 /**
  * Structured execution failures; semantic validation precedes policy support checks.

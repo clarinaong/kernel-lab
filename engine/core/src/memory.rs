@@ -136,6 +136,31 @@ pub struct MemoryEvent {
     pub frame_index: u64,
     /// `None` serializes as null for hits and faults filling an empty frame.
     pub evicted_page: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub clock: Option<ClockEvent>,
+}
+
+/// Clock delta: hand positions bracket the reference, cleared slots follow scan
+/// order, and the accessed slot ends with its reference bit set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClockEvent {
+    pub hand_before: u64,
+    pub hand_after: u64,
+    pub cleared_frames: Vec<u64>,
+    pub reference_bit: bool,
+}
+
+/// Clock starts at hand zero with no occupied bits. Bits are indexed by stable
+/// occupied frame indices only; unused configured frames consume no storage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClockState {
+    pub hand: u64,
+    pub reference_bits: Vec<bool>,
 }
 
 /// An occupied slot with a stable zero-based index. Page zero is an ordinary page.
@@ -191,6 +216,9 @@ pub struct MemoryExecutionOptions {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryExecutionResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub clock: Option<ClockState>,
     pub events: Option<Vec<MemoryEvent>>,
     pub final_frames: Vec<OccupiedFrame>,
     pub metrics: MemoryMetrics,
@@ -306,14 +334,6 @@ pub fn execute_memory(
     workload
         .validate()
         .map_err(|errors| ExecutionError::InvalidInput { errors })?;
-    if !matches!(
-        workload.algorithm,
-        Algorithm::Fifo {} | Algorithm::Lru {} | Algorithm::Optimal {}
-    ) {
-        return Err(ExecutionError::UnsupportedAlgorithm {
-            algorithm: workload.algorithm.clone(),
-        });
-    }
     let count = u64::try_from(workload.references.len())
         .ok()
         .filter(|n| *n <= MAX_SAFE_INTEGER)
@@ -333,6 +353,11 @@ pub fn execute_memory(
     let mut fifo = VecDeque::new();
     let lru = matches!(workload.algorithm, Algorithm::Lru {});
     let optimal = matches!(workload.algorithm, Algorithm::Optimal {});
+    let clock = matches!(workload.algorithm, Algorithm::Clock {});
+    let mut clock_state = ClockState {
+        hand: 0,
+        reference_bits: Vec::new(),
+    };
     let mut next_uses = Vec::new();
     if optimal {
         next_uses
@@ -359,6 +384,8 @@ pub fn execute_memory(
     for (index, &page) in workload.references.iter().enumerate() {
         let reference_index =
             u64::try_from(index).map_err(|_| ExecutionError::ArithmeticOverflow {})?;
+        let hand_before = clock_state.hand;
+        let mut cleared_frames = Vec::new();
         let (outcome, frame_index, evicted_page) = if let Some(&frame_index) = resident.get(&page) {
             increment(&mut metrics.hits)?;
             (ReferenceOutcome::Hit, frame_index, None)
@@ -370,9 +397,16 @@ pub fn execute_memory(
                 frames
                     .try_reserve(1)
                     .map_err(|_| ExecutionError::AllocationFailed {})?;
-                if !lru && !optimal {
+                if !lru && !optimal && !clock {
                     fifo.try_reserve(1)
                         .map_err(|_| ExecutionError::AllocationFailed {})?;
+                }
+                if clock {
+                    clock_state
+                        .reference_bits
+                        .try_reserve(1)
+                        .map_err(|_| ExecutionError::AllocationFailed {})?;
+                    clock_state.reference_bits.push(false);
                 }
                 frames.push(OccupiedFrame {
                     frame_index: occupied,
@@ -380,7 +414,36 @@ pub fn execute_memory(
                 });
                 (occupied, None)
             } else {
-                let (victim, frame_index) = if optimal {
+                let (victim, frame_index) = if clock {
+                    loop {
+                        let slot = usize::try_from(clock_state.hand)
+                            .map_err(|_| ExecutionError::ArithmeticOverflow {})?;
+                        let bit = clock_state
+                            .reference_bits
+                            .get_mut(slot)
+                            .ok_or(ExecutionError::InconsistentFrameState {})?;
+                        if !*bit {
+                            break;
+                        }
+                        *bit = false;
+                        if events.is_some() {
+                            cleared_frames
+                                .try_reserve(1)
+                                .map_err(|_| ExecutionError::AllocationFailed {})?;
+                            cleared_frames.push(clock_state.hand);
+                        }
+                        clock_state.hand = advance_hand(clock_state.hand, workload.frame_count)?;
+                    }
+                    let slot = usize::try_from(clock_state.hand)
+                        .map_err(|_| ExecutionError::ArithmeticOverflow {})?;
+                    (
+                        frames
+                            .get(slot)
+                            .ok_or(ExecutionError::InconsistentFrameState {})?
+                            .page,
+                        clock_state.hand,
+                    )
+                } else if optimal {
                     let (Reverse(next), frame_index, victim) = victims
                         .pop_first()
                         .ok_or(ExecutionError::InconsistentFrameState {})?;
@@ -421,7 +484,7 @@ pub fn execute_memory(
                 .try_reserve(1)
                 .map_err(|_| ExecutionError::AllocationFailed {})?;
             resident.insert(page, frame_index);
-            if !lru && !optimal {
+            if !lru && !optimal && !clock {
                 fifo.push_back((page, frame_index));
             }
             (ReferenceOutcome::Fault, frame_index, evicted_page)
@@ -447,12 +510,29 @@ pub fn execute_memory(
             resident_next.insert(page, next);
             victims.insert((Reverse(next), frame_index, page));
         }
+        if clock {
+            let slot =
+                usize::try_from(frame_index).map_err(|_| ExecutionError::ArithmeticOverflow {})?;
+            *clock_state
+                .reference_bits
+                .get_mut(slot)
+                .ok_or(ExecutionError::InconsistentFrameState {})? = true;
+            if outcome == ReferenceOutcome::Fault {
+                clock_state.hand = advance_hand(frame_index, workload.frame_count)?;
+            }
+        }
         collect_event(&mut events, || MemoryEvent {
             reference_index,
             page,
             outcome,
             frame_index,
             evicted_page,
+            clock: clock.then_some(ClockEvent {
+                hand_before,
+                hand_after: clock_state.hand,
+                cleared_frames,
+                reference_bit: true,
+            }),
         });
     }
     metrics.processed_references = count;
@@ -461,10 +541,20 @@ pub fn execute_memory(
         metrics.fault_rate = metrics.faults as f64 / count as f64;
     }
     Ok(MemoryExecutionResult {
+        clock: clock.then_some(clock_state),
         events,
         final_frames: frames,
         metrics,
     })
+}
+
+// Loads advance once; hits leave the hand fixed. Full-frame scans clear bits
+// until finding zero, wrapping at the configured count using checked arithmetic.
+fn advance_hand(hand: u64, count: u64) -> Result<u64, ExecutionError> {
+    let next = hand
+        .checked_add(1)
+        .ok_or(ExecutionError::ArithmeticOverflow {})?;
+    Ok(if next == count { 0 } else { next })
 }
 
 #[cfg(test)]

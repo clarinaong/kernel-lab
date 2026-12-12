@@ -101,6 +101,7 @@ fn known_case_preserves_fifo_order_on_hits_and_reuses_victim_slots() {
                     outcome,
                     frame_index,
                     evicted_page,
+                    clock: None,
                 }
             )
             .collect::<Vec<_>>()

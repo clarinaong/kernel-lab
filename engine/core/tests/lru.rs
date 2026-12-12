@@ -127,12 +127,6 @@ fn validation_and_support() {
             );
             input.frame_count = 1;
             input.references.clear();
-            if matches!(algorithm, Algorithm::Clock {}) {
-                assert_eq!(
-                    execute_memory(&input, options),
-                    Err(ExecutionError::UnsupportedAlgorithm { algorithm })
-                );
-            }
         }
     }
 }
