@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ThemePreference } from './theme';
+import { Select } from './components/controls';
 
 const pages = [
   {
@@ -84,10 +85,9 @@ export default function App() {
             <a className="text-xl font-semibold tracking-tight" href="#/">
               KernelLab
             </a>
-            <label className="flex items-center gap-2 text-label">
-              Theme
-              <select
-                className="rounded border border-border bg-surface px-2 py-1 text-primary"
+            <div className="theme-control">
+              <Select
+                label="Theme"
                 value={theme}
                 onChange={(event) => {
                   const preference = event.target.value as ThemePreference;
@@ -98,8 +98,8 @@ export default function App() {
                 <option value="system">System</option>
                 <option value="light">Light</option>
                 <option value="dark">Dark</option>
-              </select>
-            </label>
+              </Select>
+            </div>
           </div>
           <nav aria-label="Primary" className="mt-5">
             <ul className="flex flex-wrap gap-x-5 gap-y-3">

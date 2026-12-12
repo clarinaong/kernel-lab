@@ -104,3 +104,87 @@
 .skip-link:focus {
   transform: translateY(0);
 }
+
+.form-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.form-field > label {
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  font-weight: var(--text-label--font-weight);
+}
+.field-control,
+.button {
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+}
+.field-control {
+  width: 100%;
+  min-width: 0;
+  background: var(--surface);
+  color: var(--primary);
+}
+textarea.field-control {
+  resize: vertical;
+}
+.field-control:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.field-control[aria-invalid='true'] {
+  border-color: var(--error);
+}
+.field-help,
+.field-error {
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  overflow-wrap: anywhere;
+}
+.field-help {
+  color: var(--secondary);
+}
+.field-error {
+  color: var(--error);
+}
+.button {
+  cursor: pointer;
+  font-weight: var(--text-label--font-weight);
+}
+.button-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+.button-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+.button-secondary {
+  background: var(--surface);
+  color: var(--primary);
+}
+.button-secondary:hover:not(:disabled) {
+  background: var(--page);
+  border-color: var(--accent);
+}
+.field-control:disabled,
+.button:disabled {
+  cursor: not-allowed;
+  background: var(--page);
+  border-color: var(--border);
+  color: var(--secondary);
+}
+.theme-control .form-field {
+  flex-direction: row;
+  align-items: center;
+}
+.theme-control .field-control {
+  width: auto;
+  padding: 0.25rem 0.5rem;
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+}
