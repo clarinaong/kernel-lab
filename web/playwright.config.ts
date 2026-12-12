@@ -11,7 +11,8 @@ export default defineConfig({
   use: {
     baseURL: `http://127.0.0.1:4173${base}`,
     headless: true,
-    trace: 'retain-on-failure',
+    screenshot: 'off',
+    trace: 'off',
   },
   webServer: {
     command: `npm run build -- --base ${base} && npm run preview -- --host 127.0.0.1 --port 4173 --strictPort --base ${base}`,

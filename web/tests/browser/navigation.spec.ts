@@ -57,13 +57,7 @@ test('direct routes, refresh, history, keyboard and responsive navigation', asyn
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
-  await page.screenshot({
-    path: '/private/tmp/kernellab-navigation-narrow.png',
-  });
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.screenshot({
-    path: '/private/tmp/kernellab-navigation-desktop.png',
-  });
   await page.goto('./#/missing');
   await expect(
     page.getByRole('heading', { name: 'Page not found' }),

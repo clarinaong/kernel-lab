@@ -195,9 +195,6 @@ for (const theme of ['light', 'dark']) {
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
       ).toBe(true);
-      await page.screenshot({
-        path: `/private/tmp/kernellab-theme-${theme}-${width}.png`,
-      });
     });
   }
 }
