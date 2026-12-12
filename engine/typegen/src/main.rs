@@ -35,6 +35,10 @@ fn declarations() -> String {
     append::<scheduling::LatencyMetrics>(&mut output, &config);
     append::<scheduling::AggregateMetrics>(&mut output, &config);
     append::<scheduling::CpuRun>(&mut output, &config);
+    append::<scheduling::CpuOutputMode>(&mut output, &config);
+    append::<scheduling::CpuExecutionOptions>(&mut output, &config);
+    append::<scheduling::CpuTrace>(&mut output, &config);
+    append::<scheduling::CpuExecutionResult>(&mut output, &config);
     append::<scheduling::ExecutionError>(&mut output, &config);
     append::<memory::Algorithm>(&mut output, &config);
     append::<memory::MemoryWorkload>(&mut output, &config);
@@ -230,6 +234,10 @@ mod tests {
         assert!(output.contains("code: MemoryValidationCode"));
         assert!(output.contains("export type ProcessMetrics"));
         assert!(output.contains("export type AggregateMetrics"));
+        assert!(output.contains("export type CpuOutputMode = \"trace\" | \"summary\";"));
+        assert!(output.contains("outputMode: CpuOutputMode"));
+        assert!(output.contains("trace: CpuTrace | null"));
+        assert!(output.contains("export type CpuExecutionResult"));
         assert!(output.contains("aggregates: AggregateMetrics"));
         assert!(output.contains("mean: number | null"));
         assert!(output.contains("p50: number | null"));

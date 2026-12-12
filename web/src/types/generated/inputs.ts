@@ -201,10 +201,37 @@ metrics: Array<ProcessMetrics>,
 aggregates: AggregateMetrics, };
 
 /**
+ * History retained by CPU execution; metrics are identical in both modes.
+ */
+
+export type CpuOutputMode = "trace" | "summary";
+
+/**
+ * Execution options, separate from workload and scheduling policy configuration.
+ */
+
+export type CpuExecutionOptions = { outputMode: CpuOutputMode, };
+
+/**
+ * Collected chronological events and half-open execution/idle intervals.
+ * A collected trace for an empty workload contains two empty arrays.
+ */
+
+export type CpuTrace = { events: Array<CpuEvent>, intervals: Array<CpuInterval>, };
+
+/**
+ * Completed CPU execution with explicitly optional history.
+ * Summary mode serializes `trace` as `null`, even for an empty workload.
+ * Both modes retain metrics in original input order and identical aggregates.
+ */
+
+export type CpuExecutionResult = { trace: CpuTrace | null, finalTime: number, metrics: Array<ProcessMetrics>, aggregates: AggregateMetrics, };
+
+/**
  * Execution failures; validation always precedes execution support checks.
  */
 
-export type SchedulingExecutionError = { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, } | { "type": "inconsistentProcessState", processId: string, } | { "type": "invalidAggregateState", };
+export type SchedulingExecutionError = { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, } | { "type": "inconsistentProcessState", processId: string, } | { "type": "invalidAggregateState", } | { "type": "missingTrace", };
 
 /**
  * Page replacement policy, serialized as an object such as `{"type":"fifo"}`.

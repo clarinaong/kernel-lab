@@ -348,6 +348,78 @@ pub struct CpuRun {
     pub aggregates: AggregateMetrics,
 }
 
+/// History retained by CPU execution; metrics are identical in both modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum CpuOutputMode {
+    /// Retain all lifecycle events and execution/idle intervals.
+    Trace,
+    /// Retain final time and metrics only; collect no history.
+    Summary,
+}
+
+/// Execution options, separate from workload and scheduling policy configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CpuExecutionOptions {
+    pub output_mode: CpuOutputMode,
+}
+
+/// Collected chronological events and half-open execution/idle intervals.
+/// A collected trace for an empty workload contains two empty arrays.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CpuTrace {
+    pub events: Vec<CpuEvent>,
+    pub intervals: Vec<CpuInterval>,
+}
+
+/// Completed CPU execution with explicitly optional history.
+/// Summary mode serializes `trace` as `null`, even for an empty workload.
+/// Both modes retain metrics in original input order and identical aggregates.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CpuExecutionResult {
+    pub trace: Option<CpuTrace>,
+    pub final_time: u64,
+    pub metrics: Vec<ProcessMetrics>,
+    pub aggregates: AggregateMetrics,
+}
+
+// Build history only inside the collection gate, including identifier clones.
+struct TraceCollector {
+    history: Option<CpuTrace>,
+    #[cfg(test)]
+    collections: usize,
+}
+
+impl TraceCollector {
+    fn new(mode: CpuOutputMode) -> Self {
+        Self {
+            history: match mode {
+                CpuOutputMode::Trace => Some(CpuTrace::default()),
+                CpuOutputMode::Summary => None,
+            },
+            #[cfg(test)]
+            collections: 0,
+        }
+    }
+
+    fn collect(&mut self, build: impl FnOnce(&mut CpuTrace)) {
+        if let Some(history) = &mut self.history {
+            #[cfg(test)]
+            {
+                self.collections += 1;
+            }
+            build(history);
+        }
+    }
+}
+
 /// Execution failures; validation always precedes execution support checks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -375,11 +447,14 @@ pub enum ExecutionError {
     InconsistentProcessState { process_id: String },
     /// Aggregate bookkeeping is inconsistent or a checked metric cannot be represented.
     InvalidAggregateState {},
+    /// Internal trace-mode execution unexpectedly returned no collected history.
+    MissingTrace {},
 }
 
 impl std::fmt::Display for ExecutionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::MissingTrace {} => f.write_str("Trace-mode execution returned no history."),
             Self::InvalidInput { .. } => f.write_str("Invalid CPU workload."),
             Self::UnsupportedAlgorithm { .. } => f.write_str("Only FCFS execution is supported."),
             Self::UnsupportedContextSwitchOverhead { .. } => {
@@ -522,6 +597,7 @@ fn aggregate_metrics(
 }
 
 /// Executes a validated single-core, non-preemptive FCFS workload with zero overhead.
+/// This compatibility wrapper always collects a full trace and retains its original result shape.
 ///
 /// Time starts at zero. Processes run to completion in arrival order, breaking ties
 /// by original input order, without modifying the workload. Idle time jumps to the
@@ -538,6 +614,40 @@ fn aggregate_metrics(
 /// Sorting the schedule and latency samples takes O(n log n) time with O(n) storage;
 /// execution never iterates over simulated ticks or repeatedly scans all processes.
 pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
+    let result = execute_fcfs_with_options(
+        workload,
+        CpuExecutionOptions {
+            output_mode: CpuOutputMode::Trace,
+        },
+    )?;
+    let trace = result.trace.ok_or(ExecutionError::MissingTrace {})?;
+    Ok(CpuRun {
+        events: trace.events,
+        intervals: trace.intervals,
+        final_time: result.final_time,
+        metrics: result.metrics,
+        aggregates: result.aggregates,
+    })
+}
+
+/// Executes FCFS using the same schedule and metric calculations in both output modes.
+///
+/// Validation, unsupported-configuration errors, checked timestamps, and event ordering
+/// are identical to [`execute_fcfs`]. Trace mode retains the full chronological history.
+/// Summary mode never constructs history entries or clones identifiers for history;
+/// it returns `trace: null` with final time, per-process metrics, and aggregates.
+/// Per-process bookkeeping and sorted metric samples are retained in both modes.
+pub fn execute_fcfs_with_options(
+    workload: &CpuWorkload,
+    options: CpuExecutionOptions,
+) -> Result<CpuExecutionResult, ExecutionError> {
+    execute_fcfs_internal(workload, &mut TraceCollector::new(options.output_mode))
+}
+
+fn execute_fcfs_internal(
+    workload: &CpuWorkload,
+    trace: &mut TraceCollector,
+) -> Result<CpuExecutionResult, ExecutionError> {
     workload
         .validate()
         .map_err(|errors| ExecutionError::InvalidInput { errors })?;
@@ -554,9 +664,8 @@ pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
 
     let mut order: Vec<usize> = (0..workload.processes.len()).collect();
     order.sort_unstable_by_key(|&index| (workload.processes[index].arrival_time, index));
-    let mut run = CpuRun {
-        events: Vec::new(),
-        intervals: Vec::new(),
+    let mut run = CpuExecutionResult {
+        trace: None,
         final_time: 0,
         metrics: Vec::new(),
         aggregates: AggregateMetrics::default(),
@@ -566,9 +675,11 @@ pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
     for &index in &order {
         let process = &workload.processes[index];
         if run.final_time < process.arrival_time {
-            run.intervals.push(CpuInterval::Idle {
-                start: run.final_time,
-                end: process.arrival_time,
+            trace.collect(|history| {
+                history.intervals.push(CpuInterval::Idle {
+                    start: run.final_time,
+                    end: process.arrival_time,
+                })
             });
             run.final_time = process.arrival_time;
         }
@@ -577,9 +688,11 @@ pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
             if arriving.arrival_time > run.final_time {
                 break;
             }
-            run.events.push(CpuEvent::Arrival {
-                process_id: arriving.id.clone(),
-                time: arriving.arrival_time,
+            trace.collect(|history| {
+                history.events.push(CpuEvent::Arrival {
+                    process_id: arriving.id.clone(),
+                    time: arriving.arrival_time,
+                })
             });
             arrivals.next();
         }
@@ -593,30 +706,38 @@ pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
                 cpu_burst: process.cpu_burst,
             })?;
         timestamps[index].first_dispatch = Some(start);
-        run.events.push(CpuEvent::Dispatch {
-            process_id: process.id.clone(),
-            time: start,
+        trace.collect(|history| {
+            history.events.push(CpuEvent::Dispatch {
+                process_id: process.id.clone(),
+                time: start,
+            })
         });
-        run.intervals.push(CpuInterval::Execution {
-            process_id: process.id.clone(),
-            start,
-            end,
+        trace.collect(|history| {
+            history.intervals.push(CpuInterval::Execution {
+                process_id: process.id.clone(),
+                start,
+                end,
+            })
         });
         while let Some(&&next) = arrivals.peek() {
             let arriving = &workload.processes[next];
             if arriving.arrival_time >= end {
                 break;
             }
-            run.events.push(CpuEvent::Arrival {
-                process_id: arriving.id.clone(),
-                time: arriving.arrival_time,
+            trace.collect(|history| {
+                history.events.push(CpuEvent::Arrival {
+                    process_id: arriving.id.clone(),
+                    time: arriving.arrival_time,
+                })
             });
             arrivals.next();
         }
         timestamps[index].completion = Some(end);
-        run.events.push(CpuEvent::Completion {
-            process_id: process.id.clone(),
-            time: end,
+        trace.collect(|history| {
+            history.events.push(CpuEvent::Completion {
+                process_id: process.id.clone(),
+                time: end,
+            })
         });
         run.final_time = end;
     }
@@ -627,12 +748,58 @@ pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
         .map(|(process, timestamps)| process_metrics(process, timestamps))
         .collect::<Result<_, _>>()?;
     run.aggregates = aggregate_metrics(workload, &run.metrics, run.final_time)?;
+    run.trace = trace.history.take();
     Ok(run)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summary_execution_never_invokes_history_builders() {
+        let workload = CpuWorkload {
+            processes: vec![
+                ProcessInput {
+                    id: "A".into(),
+                    arrival_time: 2,
+                    cpu_burst: 4,
+                },
+                ProcessInput {
+                    id: "B".into(),
+                    arrival_time: 3,
+                    cpu_burst: 1,
+                },
+                ProcessInput {
+                    id: "C".into(),
+                    arrival_time: 10,
+                    cpu_burst: 1,
+                },
+            ],
+            algorithm: Algorithm::Fcfs {},
+            context_switch_overhead: 0,
+        };
+        let mut summary_collector = TraceCollector::new(CpuOutputMode::Summary);
+        let summary = execute_fcfs_internal(&workload, &mut summary_collector).unwrap();
+        assert_eq!(summary_collector.collections, 0);
+        assert!(summary_collector.history.is_none());
+        assert!(summary.trace.is_none());
+        // A lazy builder would panic if the disabled collection gate invoked it.
+        summary_collector.collect(|_| panic!("Summary execution must not build history."));
+
+        let mut trace_collector = TraceCollector::new(CpuOutputMode::Trace);
+        let trace = execute_fcfs_internal(&workload, &mut trace_collector).unwrap();
+        let history = trace.trace.unwrap();
+        // Nine lifecycle events, three execution intervals, and two idle intervals.
+        assert_eq!(trace_collector.collections, 14);
+        assert_eq!(
+            trace_collector.collections,
+            history.events.len() + history.intervals.len()
+        );
+        assert_eq!(summary.final_time, trace.final_time);
+        assert_eq!(summary.metrics, trace.metrics);
+        assert_eq!(summary.aggregates, trace.aggregates);
+    }
 
     #[test]
     fn inconsistent_timestamps_return_a_structured_error() {
