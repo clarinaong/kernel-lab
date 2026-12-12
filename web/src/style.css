@@ -188,3 +188,38 @@ textarea.field-control {
   font-size: var(--text-label);
   line-height: var(--text-label--line-height);
 }
+
+.module-layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  align-items: flex-start;
+}
+.module-sidebar,
+.module-content,
+.module-region,
+.module-visualization {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.module-sidebar {
+  flex: 1 1 18rem;
+}
+.module-content {
+  flex: 999 1 36rem;
+}
+.module-sidebar > * + *,
+.module-content > * + * {
+  margin-block-start: 1.5rem;
+}
+.module-visualization {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+.module-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  /* Leave room for focus outlines on caller-provided interactive content. */
+  padding: 0.5rem;
+}
