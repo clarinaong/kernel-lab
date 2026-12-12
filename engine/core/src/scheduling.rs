@@ -54,7 +54,7 @@ pub enum Algorithm {
         /// Positive ticks per quantum, at most [`MAX_SAFE_INTEGER`].
         time_quantum: u64,
     },
-    /// Multilevel feedback queue configuration; execution currently requires boosts disabled.
+    /// Multilevel feedback queues with optional periodic priority boosts.
     Mlfq {
         /// Nonempty positive tick quantums, ordered highest to lowest priority.
         /// Each must be at most [`MAX_SAFE_INTEGER`].
@@ -247,6 +247,9 @@ impl CpuWorkload {
 /// arrivals at that exact timestamp, then dispatch; earlier arrivals keep their times.
 /// MLFQ emits queue-dispatch metadata after dispatch, and queue-level changes after
 /// quantum expiration. Higher-priority arrivals precede priority-preemption events.
+/// At a boost boundary: completion, arrivals, expiration/demotion, then boost, then
+/// any preemption/switch/dispatch. A boost records one reset rather than individual
+/// queue-level changes. Final completion never triggers further boosts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(
@@ -289,13 +292,21 @@ pub enum CpuEvent {
         to_queue: u64,
         remaining_budget: u64,
     },
-    /// A higher-priority MLFQ arrival suspends execution; unused budget is preserved.
+    /// MLFQ reschedules after a higher-priority arrival or a boost.
+    /// Arrival preemption preserves budget; boost preemption reports its fresh budget.
     /// Distinct from SRTF's existing `preemption` event.
     PriorityPreemption {
         process_id: String,
         time: u64,
         remaining_time: u64,
         queue_level: u64,
+        remaining_budget: u64,
+    },
+    /// All listed arrived, unfinished processes reset to queue zero in this exact order.
+    /// Each receives `remaining_budget` ticks; the running process, if any, is last.
+    PriorityBoost {
+        time: u64,
+        queue_order: Vec<String>,
         remaining_budget: u64,
     },
     /// Positive overhead starts after this outgoing process; the incoming job is not reserved.
@@ -494,7 +505,7 @@ pub enum ExecutionError {
     InvalidInput { errors: Vec<ValidationError> },
     /// The selected algorithm is unsupported by the execution entry point.
     UnsupportedAlgorithm { algorithm: Algorithm },
-    /// Priority-boost configuration remains valid input but is not executable yet.
+    /// Retained for serialization compatibility; MLFQ execution now supports boosts.
     UnsupportedPriorityBoost { priority_boost_interval: u64 },
     /// Retained for serialization compatibility; implemented policies now support overhead.
     UnsupportedContextSwitchOverhead { context_switch_overhead: u64 },
@@ -681,6 +692,45 @@ fn aggregate_metrics(
         )?,
         response: latency_metrics(metrics.iter().map(|metric| metric.response_time).collect())?,
     })
+}
+
+struct BoostClock {
+    interval: Option<u64>,
+    next: Option<u64>,
+}
+
+impl BoostClock {
+    fn new(interval: Option<u64>) -> Self {
+        Self {
+            interval,
+            next: interval,
+        }
+    }
+
+    fn due(&self, time: u64) -> bool {
+        self.next == Some(time)
+    }
+
+    fn advance(&mut self) {
+        self.next = self
+            .next
+            .zip(self.interval)
+            .and_then(|(time, interval)| time.checked_add(interval))
+            .filter(|&time| time <= MAX_SAFE_INTEGER);
+    }
+
+    // Skip ineffective idle ticks in O(1), retaining a tick exactly at the next arrival.
+    fn skip_idle_to(&mut self, time: u64) {
+        if self.next.is_some_and(|next| next < time)
+            && let Some(interval) = self.interval
+        {
+            self.next = time
+                .div_ceil(interval)
+                .max(1)
+                .checked_mul(interval)
+                .filter(|&next| next <= MAX_SAFE_INTEGER);
+        }
+    }
 }
 
 // Policy controls ready-queue keys and preemption; execution bookkeeping stays shared.
@@ -870,6 +920,49 @@ impl ReadyQueue {
             self.push(policy, process, index, remaining_time);
         }
     }
+
+    fn boost(
+        &mut self,
+        policy: SelectionPolicy<'_>,
+        running: Option<usize>,
+        workload: &CpuWorkload,
+        trace: &mut TraceCollector,
+        time: u64,
+    ) {
+        if let (
+            Self::Mlfq {
+                queues,
+                levels,
+                budgets,
+            },
+            SelectionPolicy::Mlfq { time_quantums },
+        ) = (self, policy)
+        {
+            let mut boosted = VecDeque::new();
+            for queue in queues.iter_mut() {
+                boosted.append(queue);
+            }
+            if let Some(index) = running {
+                boosted.push_back(index);
+            }
+            let remaining_budget = time_quantums[0];
+            for &index in &boosted {
+                levels[index] = 0;
+                budgets[index] = remaining_budget;
+            }
+            trace.collect(|history| {
+                history.events.push(CpuEvent::PriorityBoost {
+                    time,
+                    queue_order: boosted
+                        .iter()
+                        .map(|&index| workload.processes[index].id.clone())
+                        .collect(),
+                    remaining_budget,
+                })
+            });
+            queues[0] = boosted;
+        }
+    }
 }
 
 // A single arrival admission path preserves ordering during execution and switching.
@@ -994,7 +1087,7 @@ pub fn execute_fcfs_with_options(
 /// outgoing job before switching. Round Robin's quantum starts at actual dispatch.
 /// Waiting and response include overhead after arrival. Duration equals useful busy
 /// time plus idle time plus switch time; utilization and throughput use that duration.
-/// MLFQ requires boosts disabled. New arrivals enter the back of queue zero (highest
+/// MLFQ new arrivals enter the back of queue zero (highest
 /// priority); dispatch selects the front of the highest nonempty FIFO queue. Each
 /// level has a CPU-time budget. Exhaustion admits same-time arrivals first, emits
 /// quantum expiration, then demotes to the next queue with a fresh budget. At the
@@ -1004,7 +1097,17 @@ pub fn execute_fcfs_with_options(
 /// arrivals emit a distinct priority-preemption event and return the outgoing process
 /// to the front of its current queue, retaining unused budget across resumption and
 /// switching. Queue-dispatch metadata records level and budget at actual dispatch.
-/// Configured priority boosts are validated but explicitly unsupported for execution.
+/// Optional MLFQ boosts occur at positive multiples of the interval from time zero.
+/// A boost concatenates ready queues by priority and FIFO order, appends an unfinished
+/// running process only if it has not already requeued, then resets all those processes
+/// to queue zero with full budgets. Not-yet-arrived processes are unaffected. Completion,
+/// arrivals, and expiration/demotion precede a simultaneous boost. A boost ends the CPU
+/// interval even for same-process continuation; only a different process incurs normal
+/// preemption and switching. First-dispatch times are preserved.
+/// Boosts during switching update queues without extending or restarting overhead.
+/// At switch-end: finish switching, admit same-time arrivals, boost, then dispatch.
+/// Ineffective idle boost ticks are skipped arithmetically. Nothing is scheduled after
+/// final completion, and unrepresentable hypothetical future boost times cause no error.
 pub fn execute_cpu(
     workload: &CpuWorkload,
     options: CpuExecutionOptions,
@@ -1031,18 +1134,7 @@ fn execute_cpu_internal(
         (Algorithm::RoundRobin { time_quantum }, false) => SelectionPolicy::RoundRobin {
             time_quantum: *time_quantum,
         },
-        (
-            Algorithm::Mlfq {
-                time_quantums,
-                priority_boost_interval,
-            },
-            false,
-        ) => {
-            if let Some(interval) = priority_boost_interval {
-                return Err(ExecutionError::UnsupportedPriorityBoost {
-                    priority_boost_interval: *interval,
-                });
-            }
+        (Algorithm::Mlfq { time_quantums, .. }, false) => {
             // Queue levels are serialized as JavaScript-safe integers in trace metadata.
             if time_quantums.len() as u128 > u128::from(MAX_SAFE_INTEGER) {
                 return Err(ExecutionError::InvalidAggregateState {});
@@ -1072,6 +1164,14 @@ fn execute_cpu_internal(
         .collect();
     let mut arrivals = order.iter().peekable();
     let mut ready = ReadyQueue::new(policy, workload.processes.len());
+    let interval = match &workload.algorithm {
+        Algorithm::Mlfq {
+            priority_boost_interval,
+            ..
+        } => *priority_boost_interval,
+        _ => None,
+    };
+    let mut boosts = BoostClock::new(interval);
     let mut previous: Option<usize> = None;
     let mut context_switch_time = 0_u64;
     let mut context_switch_count = 0_u64;
@@ -1088,6 +1188,7 @@ fn execute_cpu_internal(
                     })
                 });
                 run.final_time = next_arrival;
+                boosts.skip_idle_to(next_arrival);
                 previous = None;
             }
         }
@@ -1100,6 +1201,10 @@ fn execute_cpu_internal(
             trace,
             Bound::Included(run.final_time),
         );
+        if boosts.due(run.final_time) {
+            ready.boost(policy, None, workload, trace, run.final_time);
+            boosts.advance();
+        }
         if let Some(outgoing) = previous
             && ready.peek().is_some_and(|incoming| incoming != outgoing)
         {
@@ -1127,6 +1232,19 @@ fn execute_cpu_internal(
                         time: start,
                     })
                 });
+                while let Some(time) = boosts.next.filter(|&time| time < end) {
+                    admit_arrivals(
+                        workload,
+                        &mut arrivals,
+                        &remaining,
+                        &mut ready,
+                        policy,
+                        trace,
+                        Bound::Included(time),
+                    );
+                    ready.boost(policy, None, workload, trace, time);
+                    boosts.advance();
+                }
                 admit_arrivals(
                     workload,
                     &mut arrivals,
@@ -1154,6 +1272,10 @@ fn execute_cpu_internal(
                     trace,
                     Bound::Included(end),
                 );
+                if boosts.due(end) {
+                    ready.boost(policy, None, workload, trace, end);
+                    boosts.advance();
+                }
             }
         }
         let Some(index) = ready.pop() else {
@@ -1195,6 +1317,7 @@ fn execute_cpu_internal(
             let next_time = arrivals.peek().map_or(slice_end, |&&next| {
                 workload.processes[next].arrival_time.min(slice_end)
             });
+            let next_time = boosts.next.map_or(next_time, |time| time.min(next_time));
             let invalid = || ExecutionError::InconsistentProcessState {
                 process_id: process.id.clone(),
             };
@@ -1259,6 +1382,31 @@ fn execute_cpu_internal(
                     });
                 }
                 ready.push(policy, process, index, remaining[index]);
+                break;
+            }
+            if boosts.due(next_time) {
+                trace.collect(|history| {
+                    history.intervals.push(CpuInterval::Execution {
+                        process_id: process.id.clone(),
+                        start: segment_start,
+                        end: next_time,
+                    })
+                });
+                ready.boost(policy, Some(index), workload, trace, next_time);
+                boosts.advance();
+                if ready.peek() != Some(index)
+                    && let Some((queue_level, remaining_budget)) = ready.queue_state(index)
+                {
+                    trace.collect(|history| {
+                        history.events.push(CpuEvent::PriorityPreemption {
+                            process_id: process.id.clone(),
+                            time: next_time,
+                            remaining_time: remaining[index],
+                            queue_level,
+                            remaining_budget,
+                        })
+                    });
+                }
                 break;
             }
             if policy.should_preempt(index, remaining[index], &ready) {
@@ -1366,6 +1514,10 @@ mod tests {
             Algorithm::Mlfq {
                 time_quantums: vec![2, 4],
                 priority_boost_interval: None,
+            },
+            Algorithm::Mlfq {
+                time_quantums: vec![2, 4],
+                priority_boost_interval: Some(3),
             },
         ] {
             workload.algorithm = algorithm;

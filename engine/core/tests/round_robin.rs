@@ -400,23 +400,6 @@ fn invalid_quantum_overhead_mlfq_and_timestamp_overflow_errors() {
             }
         }
     }
-    let mut cases = Vec::new();
-    let mut mlfq = workload(2, &[]);
-    mlfq.algorithm = Algorithm::Mlfq {
-        time_quantums: vec![1, 2],
-        priority_boost_interval: Some(10),
-    };
-    cases.push((
-        mlfq.clone(),
-        ExecutionError::UnsupportedPriorityBoost {
-            priority_boost_interval: 10,
-        },
-    ));
-    for (input, expected) in cases {
-        for mode in [CpuOutputMode::Trace, CpuOutputMode::Summary] {
-            assert_eq!(execute_cpu(&input, options(mode)), Err(expected.clone()));
-        }
-    }
     for input in [
         workload(MAX_SAFE_INTEGER, &[("P", MAX_SAFE_INTEGER, 1)]),
         workload(2, &[("P", MAX_SAFE_INTEGER - 3, 4)]),

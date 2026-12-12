@@ -310,7 +310,8 @@ fn arrivals_at_completion_are_emitted_before_selecting_the_next_job() {
             | CpuEvent::ContextSwitchEnd { time }
             | CpuEvent::QueueDispatch { time, .. }
             | CpuEvent::QueueLevelChange { time, .. }
-            | CpuEvent::PriorityPreemption { time, .. } => *time == 6,
+            | CpuEvent::PriorityPreemption { time, .. }
+            | CpuEvent::PriorityBoost { time, .. } => *time == 6,
         })
         .cloned()
         .collect();
@@ -395,21 +396,6 @@ fn invalid_inputs_overhead_unsupported_algorithms_and_timestamp_overflow() {
         errors: invalid.validate().unwrap_err(),
     };
     let mut cases = vec![(invalid, expected)];
-    {
-        let algorithm = Algorithm::Mlfq {
-            time_quantums: vec![1],
-            priority_boost_interval: Some(10),
-        };
-        let mut input = workload(&[]);
-        input.algorithm = algorithm.clone();
-        assert_eq!(input.validate(), Ok(()));
-        cases.push((
-            input,
-            ExecutionError::UnsupportedPriorityBoost {
-                priority_boost_interval: 10,
-            },
-        ));
-    }
     cases.push((
         workload(&[("P", MAX_SAFE_INTEGER, 1)]),
         ExecutionError::TimestampOverflow {

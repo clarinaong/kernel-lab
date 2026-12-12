@@ -473,7 +473,7 @@ fn switching_preserves_unused_budget_and_reconsiders_highest_priority_arrivals()
 }
 
 #[test]
-fn boosts_are_validated_but_rejected_and_invalid_quantums_still_fail_validation() {
+fn boosts_and_quantums_keep_existing_validation() {
     for interval in [1, MAX_SAFE_INTEGER] {
         let mut input = workload(&[1, 2], 0, &[]);
         input.algorithm = Algorithm::Mlfq {
@@ -481,17 +481,9 @@ fn boosts_are_validated_but_rejected_and_invalid_quantums_still_fail_validation(
             priority_boost_interval: Some(interval),
         };
         assert_eq!(input.validate(), Ok(()));
-        let expected = ExecutionError::UnsupportedPriorityBoost {
-            priority_boost_interval: interval,
-        };
-        for mode in [CpuOutputMode::Trace, CpuOutputMode::Summary] {
-            assert_eq!(execute_cpu(&input, options(mode)), Err(expected.clone()));
-        }
-        assert_eq!(
-            serde_json::from_str::<ExecutionError>(&serde_json::to_string(&expected).unwrap())
-                .unwrap(),
-            expected
-        );
+        let run = execute(&input);
+        assert_eq!(run.final_time, 0);
+        assert!(run.trace.unwrap().events.is_empty());
     }
     for algorithm in [
         Algorithm::Mlfq {
@@ -509,6 +501,10 @@ fn boosts_are_validated_but_rejected_and_invalid_quantums_still_fail_validation(
         Algorithm::Mlfq {
             time_quantums: vec![1],
             priority_boost_interval: Some(0),
+        },
+        Algorithm::Mlfq {
+            time_quantums: vec![1],
+            priority_boost_interval: Some(MAX_SAFE_INTEGER + 1),
         },
     ] {
         let mut input = workload(&[1], 0, &[]);
@@ -558,5 +554,292 @@ fn large_time_gaps_bounded_budgets_and_overflow_use_checked_timestamps() {
             execute_cpu(&input, options(CpuOutputMode::Summary)),
             Err(error)
         );
+    }
+}
+
+fn boosted(
+    quantums: &[u64],
+    interval: u64,
+    overhead: u64,
+    processes: &[(&str, u64, u64)],
+) -> CpuWorkload {
+    let mut input = workload(quantums, overhead, processes);
+    if let Algorithm::Mlfq {
+        priority_boost_interval,
+        ..
+    } = &mut input.algorithm
+    {
+        *priority_boost_interval = Some(interval);
+    }
+    input
+}
+
+fn boosts(run: &CpuExecutionResult) -> Vec<(u64, Vec<&str>, u64)> {
+    run.trace
+        .as_ref()
+        .unwrap()
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            CpuEvent::PriorityBoost {
+                time,
+                queue_order,
+                remaining_budget,
+            } => Some((
+                *time,
+                queue_order.iter().map(String::as_str).collect(),
+                *remaining_budget,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn boosts_preserve_queued_order_and_append_the_running_process() {
+    let run = execute(&boosted(&[2, 4], 6, 0, &[("P1", 0, 8), ("P2", 0, 8)]));
+    assert_eq!(
+        slices(&run),
+        vec![
+            ("P1", 0, 0, 2),
+            ("P2", 0, 2, 4),
+            ("P1", 1, 4, 6),
+            ("P2", 0, 6, 8),
+            ("P1", 0, 8, 10),
+            ("P2", 1, 10, 12),
+            ("P1", 0, 12, 14),
+            ("P2", 0, 14, 16),
+        ]
+    );
+    assert_eq!(
+        boosts(&run),
+        vec![(6, vec!["P2", "P1"], 2), (12, vec!["P1", "P2"], 2)]
+    );
+    assert_eq!(
+        events_at(&run, 6),
+        vec![
+            json!({"type":"priorityBoost","time":6,"queueOrder":["P2","P1"],"remainingBudget":2}),
+            json!({"type":"priorityPreemption","processId":"P1","time":6,"remainingTime":4,"queueLevel":0,"remainingBudget":2}),
+            json!({"type":"dispatch","processId":"P2","time":6}),
+            json!({"type":"queueDispatch","processId":"P2","time":6,"queueLevel":0,"remainingBudget":2}),
+        ]
+    );
+    assert_eq!(
+        run.metrics
+            .iter()
+            .map(|m| (m.completion_time, m.waiting_time, m.response_time))
+            .collect::<Vec<_>>(),
+        vec![(14, 6, 0), (16, 8, 2)]
+    );
+}
+
+#[test]
+fn simultaneous_arrival_expiration_and_boost_concatenate_levels_without_duplicates() {
+    let run = execute(&boosted(
+        &[1, 2, 4],
+        10,
+        0,
+        &[
+            ("A", 0, 20),
+            ("B", 0, 20),
+            ("C", 0, 20),
+            ("D", 9, 2),
+            ("E", 10, 1),
+            ("F", 11, 1),
+        ],
+    ));
+    assert_eq!(boosts(&run)[0], (10, vec!["E", "D", "A", "B", "C"], 1));
+    assert_eq!(
+        events_at(&run, 10),
+        vec![
+            json!({"type":"arrival","processId":"E","time":10}),
+            json!({"type":"quantumExpiration","processId":"D","time":10,"remainingTime":1}),
+            json!({"type":"queueLevelChange","processId":"D","time":10,"fromQueue":0,"toQueue":1,"remainingBudget":2}),
+            json!({"type":"priorityBoost","time":10,"queueOrder":["E","D","A","B","C"],"remainingBudget":1}),
+            json!({"type":"dispatch","processId":"E","time":10}),
+            json!({"type":"queueDispatch","processId":"E","time":10,"queueLevel":0,"remainingBudget":1}),
+        ]
+    );
+    assert_eq!(run.final_time, 64);
+}
+
+#[test]
+fn lone_process_boosts_split_intervals_and_reset_full_budget_without_switching() {
+    for quantums in [&[5][..], &[5, 9][..]] {
+        let run = execute(&boosted(quantums, 3, MAX_SAFE_INTEGER, &[("P", 0, 8)]));
+        assert_eq!(
+            slices(&run),
+            vec![("P", 0, 0, 3), ("P", 0, 3, 6), ("P", 0, 6, 8)]
+        );
+        assert_eq!(boosts(&run), vec![(3, vec!["P"], 5), (6, vec!["P"], 5)]);
+        assert_eq!(run.aggregates.context_switch_count, 0);
+        assert_eq!(run.aggregates.context_switch_time, 0);
+        assert!(!run.trace.unwrap().events.iter().any(|event| matches!(
+            event,
+            CpuEvent::QuantumExpiration { .. }
+                | CpuEvent::PriorityPreemption { .. }
+                | CpuEvent::QueueLevelChange { .. }
+                | CpuEvent::ContextSwitchStart { .. }
+        )));
+    }
+}
+
+#[test]
+fn completion_precedes_arrival_and_boost_and_final_completion_stops_boosts() {
+    let run = execute(&boosted(&[4, 8], 3, 0, &[("A", 0, 3), ("B", 3, 1)]));
+    assert_eq!(
+        events_at(&run, 3),
+        vec![
+            json!({"type":"completion","processId":"A","time":3}),
+            json!({"type":"arrival","processId":"B","time":3}),
+            json!({"type":"priorityBoost","time":3,"queueOrder":["B"],"remainingBudget":4}),
+            json!({"type":"dispatch","processId":"B","time":3}),
+            json!({"type":"queueDispatch","processId":"B","time":3,"queueLevel":0,"remainingBudget":4}),
+        ]
+    );
+    assert!(boosts(&execute(&boosted(&[4], 3, 0, &[("A", 0, 3)]))).is_empty());
+    assert_eq!(
+        boosts(&execute(&boosted(&[5], 1, 0, &[("A", 0, 2)]))),
+        vec![(1, vec!["A"], 5)]
+    );
+}
+
+#[test]
+fn idle_gaps_skip_ineffective_ticks_and_admit_arrival_before_exact_boost() {
+    let run = execute(&boosted(
+        &[2, 4],
+        1,
+        0,
+        &[("A", 0, 1), ("B", MAX_SAFE_INTEGER - 1, 1)],
+    ));
+    assert_eq!(run.final_time, MAX_SAFE_INTEGER);
+    assert_eq!(boosts(&run), vec![(MAX_SAFE_INTEGER - 1, vec!["B"], 2)]);
+    assert!(
+        matches!(run.trace.as_ref().unwrap().intervals[1], CpuInterval::Idle {start:1,end} if end==MAX_SAFE_INTEGER-1)
+    );
+    let events = events_at(&run, MAX_SAFE_INTEGER - 1);
+    assert_eq!(events[0]["type"], "arrival");
+    assert_eq!(events[1]["type"], "priorityBoost");
+}
+
+#[test]
+fn overhead_boosts_do_not_extend_switching_and_end_before_arrival_boost_dispatch() {
+    let run = execute(&boosted(
+        &[2, 4],
+        3,
+        4,
+        &[("A", 0, 4), ("B", 0, 4), ("C", 6, 1)],
+    ));
+    assert_eq!(boosts(&run)[0], (3, vec!["B", "A"], 2));
+    assert_eq!(
+        events_at(&run, 6),
+        vec![
+            json!({"type":"contextSwitchEnd","time":6}),
+            json!({"type":"arrival","processId":"C","time":6}),
+            json!({"type":"priorityBoost","time":6,"queueOrder":["B","A","C"],"remainingBudget":2}),
+            json!({"type":"dispatch","processId":"B","time":6}),
+            json!({"type":"queueDispatch","processId":"B","time":6,"queueLevel":0,"remainingBudget":2}),
+        ]
+    );
+    assert_eq!(run.final_time, 25);
+    assert_eq!(run.aggregates.context_switch_count, 4);
+    assert_eq!(run.aggregates.context_switch_time, 16);
+    assert!(
+        run.trace
+            .as_ref()
+            .unwrap()
+            .intervals
+            .contains(&CpuInterval::ContextSwitch { start: 2, end: 6 })
+    );
+
+    let changed = execute(&boosted(
+        &[1, 4],
+        5,
+        2,
+        &[("A", 0, 3), ("B", 0, 3), ("C", 5, 1)],
+    ));
+    assert_eq!(boosts(&changed)[0], (5, vec!["C", "A", "B"], 1));
+    assert_eq!(slices(&changed)[2], ("C", 0, 6, 7));
+    assert!(
+        changed
+            .trace
+            .unwrap()
+            .intervals
+            .contains(&CpuInterval::ContextSwitch { start: 4, end: 6 })
+    );
+}
+
+#[test]
+fn boost_deadlines_stop_safely_beyond_the_safe_integer_boundary() {
+    let run = execute(&boosted(
+        &[5],
+        MAX_SAFE_INTEGER - 1,
+        0,
+        &[("P", MAX_SAFE_INTEGER - 2, 2)],
+    ));
+    assert_eq!(run.final_time, MAX_SAFE_INTEGER);
+    assert_eq!(boosts(&run), vec![(MAX_SAFE_INTEGER - 1, vec!["P"], 5)]);
+    assert_eq!(
+        slices(&run),
+        vec![
+            ("P", 0, MAX_SAFE_INTEGER - 2, MAX_SAFE_INTEGER - 1),
+            ("P", 0, MAX_SAFE_INTEGER - 1, MAX_SAFE_INTEGER)
+        ]
+    );
+    for interval in [MAX_SAFE_INTEGER - 1, MAX_SAFE_INTEGER] {
+        let run = execute(&boosted(&[5], interval, 0, &[("P", 0, 1)]));
+        assert!(boosts(&run).is_empty());
+    }
+    // Idle rounding can itself move the next boost beyond the safe range.
+    let run = execute(&boosted(
+        &[2],
+        MAX_SAFE_INTEGER - 2,
+        0,
+        &[("P", MAX_SAFE_INTEGER - 1, 1)],
+    ));
+    assert_eq!(run.final_time, MAX_SAFE_INTEGER);
+    assert!(boosts(&run).is_empty());
+}
+
+#[test]
+fn disabled_boosts_match_an_unreached_deadline_exactly() {
+    for overhead in [0, 2] {
+        let processes = [("B", 1, 4), ("A", 0, 7), ("C", 1, 2), ("D", 30, 1)];
+        let disabled = execute(&workload(&[2, 4], overhead, &processes));
+        let enabled = execute(&boosted(&[2, 4], MAX_SAFE_INTEGER, overhead, &processes));
+        assert_eq!(disabled, enabled);
+    }
+}
+
+#[test]
+fn enabled_boosts_preserve_timestamp_and_switch_overflow_errors_in_both_modes() {
+    for (input, expected) in [
+        (
+            boosted(&[2], 1, 0, &[("P", MAX_SAFE_INTEGER, 1)]),
+            ExecutionError::TimestampOverflow {
+                process_id: "P".into(),
+                start: MAX_SAFE_INTEGER,
+                cpu_burst: 1,
+            },
+        ),
+        (
+            boosted(
+                &[2],
+                MAX_SAFE_INTEGER,
+                2,
+                &[
+                    ("A", MAX_SAFE_INTEGER - 2, 1),
+                    ("B", MAX_SAFE_INTEGER - 2, 1),
+                ],
+            ),
+            ExecutionError::ContextSwitchOverflow {
+                start: MAX_SAFE_INTEGER - 1,
+                context_switch_overhead: 2,
+            },
+        ),
+    ] {
+        for mode in [CpuOutputMode::Trace, CpuOutputMode::Summary] {
+            assert_eq!(execute_cpu(&input, options(mode)), Err(expected.clone()));
+        }
     }
 }

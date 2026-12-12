@@ -247,9 +247,15 @@ mod tests {
         assert!(output.contains("fromProcessId: string"));
         assert!(output.contains("contextSwitchTime: number"));
         assert!(output.contains("contextSwitchCount: number"));
-        for tag in ["queueDispatch", "queueLevelChange", "priorityPreemption"] {
+        for tag in [
+            "queueDispatch",
+            "queueLevelChange",
+            "priorityPreemption",
+            "priorityBoost",
+        ] {
             assert!(output.contains(&format!("\"type\": \"{tag}\"")));
         }
+        assert!(output.contains("queueOrder: Array<string>"));
         assert!(output.contains("queueLevel: number"));
         assert!(output.contains("remainingBudget: number"));
         assert!(output.contains("fromQueue: number"));

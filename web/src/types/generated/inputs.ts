@@ -91,9 +91,12 @@ code: SchedulingValidationCode, };
  * arrivals at that exact timestamp, then dispatch; earlier arrivals keep their times.
  * MLFQ emits queue-dispatch metadata after dispatch, and queue-level changes after
  * quantum expiration. Higher-priority arrivals precede priority-preemption events.
+ * At a boost boundary: completion, arrivals, expiration/demotion, then boost, then
+ * any preemption/switch/dispatch. A boost records one reset rather than individual
+ * queue-level changes. Final completion never triggers further boosts.
  */
 
-export type CpuEvent = { "type": "arrival", processId: string, time: number, } | { "type": "dispatch", processId: string, time: number, } | { "type": "completion", processId: string, time: number, } | { "type": "preemption", processId: string, time: number, remainingTime: number, } | { "type": "quantumExpiration", processId: string, time: number, remainingTime: number, } | { "type": "queueDispatch", processId: string, time: number, queueLevel: number, remainingBudget: number, } | { "type": "queueLevelChange", processId: string, time: number, fromQueue: number, toQueue: number, remainingBudget: number, } | { "type": "priorityPreemption", processId: string, time: number, remainingTime: number, queueLevel: number, remainingBudget: number, } | { "type": "contextSwitchStart", fromProcessId: string, time: number, } | { "type": "contextSwitchEnd", time: number, };
+export type CpuEvent = { "type": "arrival", processId: string, time: number, } | { "type": "dispatch", processId: string, time: number, } | { "type": "completion", processId: string, time: number, } | { "type": "preemption", processId: string, time: number, remainingTime: number, } | { "type": "quantumExpiration", processId: string, time: number, remainingTime: number, } | { "type": "queueDispatch", processId: string, time: number, queueLevel: number, remainingBudget: number, } | { "type": "queueLevelChange", processId: string, time: number, fromQueue: number, toQueue: number, remainingBudget: number, } | { "type": "priorityPreemption", processId: string, time: number, remainingTime: number, queueLevel: number, remainingBudget: number, } | { "type": "priorityBoost", time: number, queueOrder: Array<string>, remainingBudget: number, } | { "type": "contextSwitchStart", fromProcessId: string, time: number, } | { "type": "contextSwitchEnd", time: number, };
 
 /**
  * A nonempty half-open CPU interval `[start, end)`.
