@@ -10,6 +10,7 @@ import { createCpuStore } from './store';
 import { CpuResults } from './results';
 import { CpuTimeline } from './timeline';
 import { CpuInspectionPanel } from './inspection';
+import { CpuExplanations } from './explanations';
 import { CpuEventControls } from './event-controls';
 import { inspectionAvailability } from './inspection-state';
 
@@ -282,11 +283,17 @@ export function CpuScreen() {
         }
         explanation={
           state.completed && (
-            <CpuInspectionPanel
-              run={state.completed}
-              boundary={state.boundary}
-              onBoundaryChange={state.selectBoundary}
-            />
+            <div className="space-y-6">
+              <CpuExplanations
+                run={state.completed}
+                boundary={state.boundary}
+              />
+              <CpuInspectionPanel
+                run={state.completed}
+                boundary={state.boundary}
+                onBoundaryChange={state.selectBoundary}
+              />
+            </div>
           )
         }
         metrics={

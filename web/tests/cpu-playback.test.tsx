@@ -367,3 +367,57 @@ test('completion after a speed change stops the timer, and stale callbacks from 
   expect(store.getState().completed).toEqual(before);
   expect(worker.execute).toHaveBeenCalledTimes(1);
 });
+
+test('explanations follow selection, steps, playback and reset without executing again, and clear on edits', async () => {
+  await ready();
+  const explanation = () =>
+    screen.getByRole('region', { name: 'Scheduling explanations' });
+  expect(explanation()).toHaveTextContent(
+    'No trace events have been applied yet',
+  );
+  fireEvent.click(button('Next event'));
+  expect(explanation()).toHaveTextContent(
+    'P1 arrives and joins the ready queue',
+  );
+  fireEvent.click(button('Next event'));
+  expect(explanation()).toHaveTextContent(
+    'P1 starts CPU execution for the first time',
+  );
+  fireEvent.click(button('Previous event'));
+  expect(explanation()).toHaveTextContent(
+    'P1 arrives and joins the ready queue',
+  );
+  fireEvent.change(cursor(), { target: { value: '3' } });
+  expect(explanation()).toHaveTextContent(
+    'P2 arrives and joins the ready queue',
+  );
+  fireEvent.click(button('Play'));
+  advance(500);
+  expect(explanation()).toHaveTextContent(
+    'P3 arrives and joins the ready queue',
+  );
+  expect(announcement()).toHaveTextContent('Playback started');
+  expect(explanation()).not.toHaveAttribute('aria-live');
+  fireEvent.click(button('Reset'));
+  expect(explanation()).toHaveTextContent(
+    'No trace events have been applied yet',
+  );
+  expect(worker.execute).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByLabelText('Scheduling algorithm'), {
+    target: { value: 'roundRobin' },
+  });
+  expect(
+    screen.queryByRole('region', { name: 'Scheduling explanations' }),
+  ).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Time quantum'), {
+    target: { value: '7' },
+  });
+  await run();
+  expect(explanation()).toHaveTextContent('quantum of 7 ticks');
+  fireEvent.change(screen.getByLabelText('Time quantum'), {
+    target: { value: '3' },
+  });
+  expect(
+    screen.queryByRole('region', { name: 'Scheduling explanations' }),
+  ).not.toBeInTheDocument();
+});

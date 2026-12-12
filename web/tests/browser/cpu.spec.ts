@@ -1,4 +1,13 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+async function inspectEvent(page: Page, name: RegExp) {
+  const selector = page.getByLabel('Inspect trace boundary');
+  const value = await selector
+    .getByRole('option', { name })
+    .getAttribute('value');
+  if (value === null) throw new Error('Expected a recorded event');
+  await selector.selectOption(value);
+}
 
 for (const theme of ['light', 'dark']) {
   for (const width of [375, 1280]) {
@@ -160,6 +169,17 @@ for (const theme of ['light', 'dark']) {
           })
           .locator('dd .numeric-data'),
       ).toHaveText('8');
+      const explanations = page.getByRole('region', {
+        name: 'Scheduling explanations',
+        exact: true,
+      });
+      await expect(explanations).toContainText(
+        'P2 arrives and joins the ready queue. It has 2 ticks',
+      );
+      await expect(explanations).not.toHaveAttribute('aria-live');
+      await explanations.screenshot({
+        path: `/private/tmp/kernellab-explanations-${theme}-${width}.png`,
+      });
       await inspector.screenshot({
         path: `/private/tmp/kernellab-inspection-${theme}-${width}.png`,
       });
@@ -305,6 +325,22 @@ for (const scenario of [
       ).toHaveText(values);
     await page.getByText('View timeline data', { exact: true }).click();
     if (scenario.name === 'idle and switching') {
+      const explanations = page.getByRole('region', {
+        name: 'Scheduling explanations',
+      });
+      await inspectEvent(page, /^Event \d+ · 2 ticks · Arrival · P1$/);
+      await expect(explanations).toContainText(
+        'CPU was idle during [0, 2) simulated ticks',
+      );
+      await inspectEvent(page, /^Event \d+ · 5 ticks · Context switch start$/);
+      await expect(explanations).toContainText('configured overhead is 1 tick');
+      await expect(explanations).toContainText('without executing a process');
+      await inspectEvent(page, /^Event \d+ · 6 ticks · Context switch end$/);
+      await expect(explanations).toContainText(
+        'No process is executing at this event',
+      );
+    }
+    if (scenario.name === 'idle and switching') {
       const timeline = page.getByRole('region', {
         name: 'CPU timeline',
         exact: true,
@@ -385,6 +421,9 @@ test('MLFQ inspection shows the engine boost order and reset budgets', async ({
   const value = await boost.getAttribute('value');
   if (value === null) throw new Error('Expected a recorded priority boost');
   await boundary.selectOption(value);
+  await expect(
+    page.getByRole('region', { name: 'Scheduling explanations' }),
+  ).toContainText('in this order: P2, P1. Each receives 2 ticks of budget');
   const inspector = page.getByRole('region', {
     name: 'CPU state inspection',
     exact: true,
@@ -642,3 +681,111 @@ for (const theme of ['light', 'dark']) {
     });
   }
 }
+
+for (const policy of ['fcfs', 'sjf', 'srtf', 'roundRobin', 'mlfq']) {
+  test(`explanations follow native ${policy} events`, async ({ page }) => {
+    await page.goto('./#/cpu');
+    await page.getByLabel('Scheduling algorithm').selectOption(policy);
+    await page.getByRole('button', { name: 'Run simulation' }).click();
+    const explanations = page.getByRole('region', {
+      name: 'Scheduling explanations',
+    });
+    await expect(explanations).toContainText(
+      'No trace events have been applied yet',
+    );
+    await inspectEvent(page, /^Event \d+ · 0 ticks · Dispatch · P1$/);
+    await expect(explanations).toContainText(
+      'P1 starts CPU execution for the first time. It has 5 ticks remaining.',
+    );
+    if (policy === 'fcfs' || policy === 'sjf') {
+      await inspectEvent(page, /^Event \d+ · 5 ticks · Completion · P1$/);
+      await expect(explanations).toContainText('P1 completes its CPU burst');
+    }
+    if (policy === 'srtf') {
+      await inspectEvent(page, /^Event \d+ · 1 ticks · Preemption · P1$/);
+      await expect(explanations).toContainText(
+        'P1 is preempted with 4 ticks remaining',
+      );
+      await inspectEvent(page, /^Event \d+ · 2 ticks · Arrival · P3$/);
+      await expect(explanations).toContainText(
+        'P3 arrives and joins the ready queue',
+      );
+      await expect(explanations).not.toContainText('is preempted');
+      await expect(
+        page
+          .getByRole('table', {
+            name: 'Process states (simulated ticks)',
+            exact: true,
+          })
+          .getByRole('row')
+          .nth(2)
+          .getByRole('cell'),
+      ).toHaveText(['Running', '1']);
+      await inspectEvent(page, /^Event \d+ · 4 ticks · Dispatch · P1$/);
+      await expect(explanations).toContainText(
+        'P1 resumes CPU execution. It has 4 ticks remaining.',
+      );
+    }
+    if (policy === 'roundRobin') {
+      await inspectEvent(page, /^Event \d+ · 2 ticks · Arrival · P3$/);
+      await expect(explanations).not.toContainText('P1 exhausts');
+      await inspectEvent(
+        page,
+        /^Event \d+ · 2 ticks · Quantum expiration · P1$/,
+      );
+      await expect(explanations).toContainText(
+        'P1 exhausts its quantum of 2 ticks with 3 ticks remaining',
+      );
+      await inspectEvent(page, /^Event \d+ · 5 ticks · Dispatch · P1$/);
+      await expect(explanations).toContainText('P1 resumes CPU execution');
+    }
+    if (policy === 'mlfq') {
+      await inspectEvent(
+        page,
+        /^Event \d+ · 2 ticks · Quantum expiration · P1$/,
+      );
+      await expect(explanations).toContainText(
+        'recorded queue is 0 and its budget is 0 ticks at this event',
+      );
+      await expect(explanations).not.toContainText('is demoted');
+      await inspectEvent(
+        page,
+        /^Event \d+ · 2 ticks · Queue level change · P1$/,
+      );
+      await expect(explanations).toContainText(
+        'P1 is demoted from queue 0 to queue 1. Its new budget is 4 ticks',
+      );
+    }
+    await page.getByRole('button', { name: 'Reset', exact: true }).click();
+    await expect(explanations).toContainText(
+      'No trace events have been applied yet',
+    );
+    await page.getByLabel('Context-switch overhead').fill('1');
+    await expect(explanations).toHaveCount(0);
+  });
+}
+
+test('MLFQ explains preserved budgets from a higher-priority arrival', async ({
+  page,
+}) => {
+  await page.goto('./#/cpu');
+  await page
+    .getByRole('button', { name: 'Remove process 3', exact: true })
+    .click();
+  await page
+    .getByRole('group', { name: 'Process 1', exact: true })
+    .getByLabel('CPU burst')
+    .fill('10');
+  const second = page.getByRole('group', { name: 'Process 2', exact: true });
+  await second.getByLabel('Arrival time').fill('3');
+  await second.getByLabel('CPU burst').fill('1');
+  await page.getByLabel('Scheduling algorithm').selectOption('mlfq');
+  await page.getByLabel('Queue quantums').fill('2,4');
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  await inspectEvent(page, /^Event \d+ · 3 ticks · Priority preemption · P1$/);
+  await expect(
+    page.getByRole('region', { name: 'Scheduling explanations' }),
+  ).toContainText(
+    'Higher-priority ready work preempts P1. It has 7 ticks remaining in queue 1 with 3 ticks of preserved budget',
+  );
+});
