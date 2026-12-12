@@ -22,6 +22,10 @@ function CpuInspectionPanel({ run }: { run: CompletedRun }) {
         run={run}
         boundary={state.boundary}
         step={state.step}
+        playing={state.playing}
+        play={state.play}
+        pause={state.pause}
+        reset={state.reset}
         announcement={state.announcement}
       />
       <InspectionPanel

@@ -6,11 +6,19 @@ export function CpuEventControls({
   run,
   boundary,
   step,
+  playing,
+  play,
+  pause,
+  reset,
   announcement,
 }: {
   run?: CompletedRun;
   boundary: number;
   step: (direction: -1 | 1) => void;
+  playing: boolean;
+  play: () => void;
+  pause: () => void;
+  reset: () => void;
   announcement: string;
 }) {
   const available = inspectionAvailability(run) === 'ready';
@@ -21,6 +29,15 @@ export function CpuEventControls({
         {boundary === 0 ? 'Initial state' : `Event ${boundary} of ${count}`}
       </p>
       <div className="flex flex-wrap gap-3">
+        <Button
+          disabled={!count || (!playing && boundary === count)}
+          onClick={playing ? pause : play}
+        >
+          {playing ? 'Pause' : 'Play'}
+        </Button>
+        <Button appearance="secondary" disabled={!count} onClick={reset}>
+          Reset
+        </Button>
         <Button
           appearance="secondary"
           disabled={!count || boundary === 0}

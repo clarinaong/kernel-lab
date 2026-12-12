@@ -22,8 +22,12 @@ type CpuState = {
   // Boundary zero is before event zero; boundary n is after events[n - 1].
   boundary: number;
   announcement: string;
+  playing: boolean;
+  play: () => void;
+  pause: () => void;
+  reset: () => void;
   selectBoundary: (boundary: number) => void;
-  step: (direction: -1 | 1) => void;
+  step: (direction: -1 | 1, source?: 'playback') => void;
   fields: FieldErrors;
   error?: { kind: 'input' | 'engine' | 'worker'; message: string };
   edit: (update: (draft: CpuDraft) => CpuDraft) => void;
@@ -55,6 +59,13 @@ function engineMessage(error: SchedulingExecutionError): string {
 // and Strict Mode effect replay; revision checks protect edits during execution.
 export function createCpuStore() {
   let request = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let playbackVersion = 0;
+  function stopTimer() {
+    playbackVersion++;
+    clearTimeout(timer);
+    timer = undefined;
+  }
   return createStore<CpuState>()((set, get) => ({
     draft: initialDraft(),
     revision: 0,
@@ -62,6 +73,46 @@ export function createCpuStore() {
     fields: {},
     boundary: 0,
     announcement: '',
+    playing: false,
+    play: () => {
+      const { completed, boundary, playing } = get();
+      if (playing || inspectionAvailability(completed) !== 'ready') return;
+      const count = completed?.result.trace?.events.length ?? 0;
+      if (boundary >= count) return;
+      stopTimer();
+      const version = playbackVersion;
+      set({ playing: true, announcement: 'Playback started' });
+      // Presentation delay only: one recorded event per callback, with no
+      // elapsed-time catch-up or inference about simulated time. A fresh timeout
+      // after each advance avoids overlapping work after a delayed callback.
+      function tick() {
+        if (
+          version !== playbackVersion ||
+          get().completed !== completed ||
+          !get().playing
+        )
+          return;
+        timer = undefined;
+        get().step(1, 'playback');
+        if (version === playbackVersion && get().playing)
+          timer = setTimeout(tick, 500);
+      }
+      timer = setTimeout(tick, 500);
+    },
+    pause: () => {
+      stopTimer();
+      if (get().playing)
+        set({ playing: false, announcement: 'Playback paused' });
+    },
+    reset: () => {
+      stopTimer();
+      if (inspectionAvailability(get().completed) !== 'ready') return;
+      set({
+        playing: false,
+        boundary: 0,
+        announcement: 'Playback reset. Initial state',
+      });
+    },
     selectBoundary: (boundary) => {
       const { completed } = get();
       if (
@@ -71,38 +122,66 @@ export function createCpuStore() {
         return;
       const count = completed?.result.trace?.events.length ?? 0;
       if (boundary < 0 || boundary > count) return;
-      set({ boundary, announcement: '' });
+      stopTimer();
+      set({
+        boundary,
+        playing: false,
+        announcement: get().playing ? 'Playback paused' : '',
+      });
     },
-    step: (direction) => {
+    step: (direction, source) => {
+      const manual = source !== 'playback';
+      const wasPlaying = get().playing;
+      if (manual) stopTimer();
       const { completed, boundary } = get();
-      if (inspectionAvailability(completed) !== 'ready') return;
+      if (inspectionAvailability(completed) !== 'ready') {
+        get().pause();
+        return;
+      }
       const events = completed?.result.trace?.events ?? [];
       const next = boundary + direction;
-      if (next < 0 || next > events.length || events.length === 0) return;
+      if (next < 0 || next > events.length || events.length === 0) {
+        get().pause();
+        return;
+      }
+      const finished = next === events.length;
+      if (finished) stopTimer();
       const event = events[next - 1];
       set({
         boundary: next,
-        announcement: event
-          ? `Event ${next} of ${events.length} · ${formatMetric(event.time, { format: 'count' })} simulated ticks · ${eventLabel(event)}`
-          : 'Initial state',
+        playing: !manual && !finished,
+        announcement: !manual
+          ? finished
+            ? 'Playback completed'
+            : get().announcement
+          : `${wasPlaying ? 'Playback paused. ' : ''}${
+              event
+                ? `Event ${next} of ${events.length} · ${formatMetric(event.time, { format: 'count' })} simulated ticks · ${eventLabel(event)}`
+                : 'Initial state'
+            }`,
       });
     },
-    edit: (update) =>
+    edit: (update) => {
+      stopTimer();
       set((state) => ({
         draft: update(state.draft),
         revision: state.revision + 1,
         completed: undefined,
+        playing: false,
         boundary: 0,
         announcement: '',
         fields: {},
         error: undefined,
-      })),
+      }));
+    },
     abandon: () => {
       request++;
-      set({ status: 'idle' });
+      stopTimer();
+      set({ status: 'idle', playing: false });
     },
     run: async (execute) => {
       if (get().status === 'running') return;
+      stopTimer();
       const { draft, revision } = get();
       const parsed = parseDraft(draft);
       if (parsed.errors) {
@@ -113,6 +192,7 @@ export function createCpuStore() {
             message: 'Check the marked fields and run again.',
           },
           completed: undefined,
+          playing: false,
           boundary: 0,
           announcement: '',
         });
@@ -125,6 +205,7 @@ export function createCpuStore() {
         fields: {},
         error: undefined,
         completed: undefined,
+        playing: false,
         boundary: 0,
         announcement: '',
       });

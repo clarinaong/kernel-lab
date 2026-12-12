@@ -25,14 +25,18 @@ export function CpuScreen() {
   const [store] = useState(createCpuStore);
   const state = useStore(store);
   const worker = useRef<ValidationWorkerClient | null>(null);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    function visibilityChanged() {
+      if (document.hidden) store.getState().pause();
+    }
+    document.addEventListener('visibilitychange', visibilityChanged);
+    return () => {
+      document.removeEventListener('visibilitychange', visibilityChanged);
       store.getState().abandon();
       worker.current?.dispose();
       worker.current = null;
-    },
-    [store],
-  );
+    };
+  }, [store]);
 
   function update<K extends keyof CpuDraft>(key: K, value: CpuDraft[K]) {
     state.edit((draft) => ({ ...draft, [key]: value }));
@@ -267,6 +271,10 @@ export function CpuScreen() {
             run={state.completed}
             boundary={state.boundary}
             step={state.step}
+            playing={state.playing}
+            play={state.play}
+            pause={state.pause}
+            reset={state.reset}
             announcement={state.announcement}
           />
         }

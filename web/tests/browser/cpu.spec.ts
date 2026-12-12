@@ -533,3 +533,72 @@ test('steps through every SRTF event using one cursor, including preemption and 
   await expect(next).toBeDisabled();
   await expect(previous).toBeDisabled();
 });
+
+for (const theme of ['light', 'dark']) {
+  for (const width of [375, 1280]) {
+    test(`plays, pauses, resets, and completes a real trace: ${theme}, ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.goto('./#/cpu');
+      await page.getByLabel('Theme', { exact: true }).selectOption(theme);
+      await page.getByLabel('Scheduling algorithm').selectOption('srtf');
+      await page.getByRole('button', { name: 'Run simulation' }).click();
+      const selector = page.getByLabel('Inspect trace boundary');
+      await expect(selector).toHaveValue('0');
+      const position = () => selector.inputValue();
+      const play = page.getByRole('button', { name: 'Play', exact: true });
+      const pause = page.getByRole('button', { name: 'Pause', exact: true });
+      const reset = page.getByRole('button', { name: 'Reset', exact: true });
+      const announcement = page.getByRole('status', {
+        name: 'Event navigation announcement',
+      });
+      const metrics = page.getByRole('region', {
+        name: 'Completed-run metrics',
+      });
+      const metricsText = await metrics.textContent();
+      await play.focus();
+      await page.keyboard.press('Enter');
+      await expect(pause).toBeFocused();
+      await expect(announcement).toHaveText('Playback started');
+      await expect(selector).toHaveValue('1');
+      await page.keyboard.press('Space');
+      await expect(play).toBeFocused();
+      const pausedAt = await position();
+      await expect(announcement).toHaveText('Playback paused');
+      await page.waitForTimeout(650);
+      await expect(selector).toHaveValue(pausedAt);
+      await page.keyboard.press('Enter');
+      await expect(pause).toBeFocused();
+      await expect.poll(position).toBe(String(Number(pausedAt) + 1));
+      await reset.click();
+      await expect(selector).toHaveValue('0');
+      await expect(play).toBeEnabled();
+      await expect(announcement).toHaveText('Playback reset. Initial state');
+      const count = (await selector.locator('option').count()) - 1;
+      await selector.selectOption(String(count - 1));
+      await play.focus();
+      await page.keyboard.press('Space');
+      await expect(selector).toHaveValue(String(count));
+      await expect(play).toBeDisabled();
+      await expect(announcement).toHaveText('Playback completed');
+      await expect(metrics).toHaveText(metricsText!);
+      await reset.click();
+      await expect(selector).toHaveValue('0');
+      await play.focus();
+      await page.keyboard.press('Enter');
+      await expect(pause).toBeFocused();
+      await page.locator('.module-visualization').screenshot({
+        path: `/private/tmp/kernellab-playback-${theme}-${width}.png`,
+      });
+      await page.keyboard.press('Space');
+      await expect(play).toBeFocused();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+    });
+  }
+}
