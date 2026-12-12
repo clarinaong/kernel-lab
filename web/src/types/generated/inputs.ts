@@ -336,6 +336,29 @@ processCount: number, };
 export type GeneratedCpuPreset = { config: CpuPresetConfig, generatorVersion: string, presetVersion: string, processes: Array<ProcessInput>, };
 
 /**
+ * Contiguous nonwrapping working sets changing every phase_length references.
+ * Background accesses cover the entire universe and may also land in the hot set.
+ */
+
+export type MemoryLocalityConfig = { seed: number,
+/**
+ * Output limit is 100,000 references, independent of simulation performance.
+ */
+referenceCount: number, pageCount: number, workingSetSize: number,
+/**
+ * Positive phase duration in references, not CPU time.
+ */
+phaseLength: number,
+/**
+ * Branch-selection percentage, not the observed proportion inside the set.
+ */
+hotAccessPercentage: number, };
+
+export type MemoryLocalityPattern = "localityHeavy";
+
+export type GeneratedMemoryLocality = { config: MemoryLocalityConfig, pattern: MemoryLocalityPattern, generatorVersion: string, references: Array<number>, };
+
+/**
  * Seed-free patterns; uniform generation retains its existing separate interface.
  * Sequential wraps at page_count; repeated preserves duplicates and supplied order.
  */
@@ -368,7 +391,7 @@ pageCount: number, };
 
 export type GeneratedMemoryWorkload = { config: MemoryGenerationConfig, generatorVersion: string, references: Array<number>, };
 
-export type MemoryGenerationValidationCode = "MustBePositive" | "ExceedsMaxSafeInteger" | "ExceedsReferenceLimit" | "InvalidStartingPage" | "EmptyPattern" | "ExceedsPatternLimit";
+export type MemoryGenerationValidationCode = "MustBePositive" | "ExceedsMaxSafeInteger" | "ExceedsReferenceLimit" | "InvalidStartingPage" | "EmptyPattern" | "ExceedsPatternLimit" | "InvalidWorkingSetSize" | "InvalidPercentage";
 
 export type MemoryGenerationValidationError = { field: string, code: MemoryGenerationValidationCode, };
 

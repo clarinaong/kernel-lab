@@ -37,6 +37,8 @@ pub enum MemoryGenerationValidationCode {
     InvalidStartingPage,
     EmptyPattern,
     ExceedsPatternLimit,
+    InvalidWorkingSetSize,
+    InvalidPercentage,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -292,4 +294,142 @@ pub fn generate_memory_pattern(
         generator_version: MEMORY_PATTERN_VERSION.into(),
         references,
     })
+}
+
+/// Reproduction contract for phase-start, branch, then page draws.
+pub const MEMORY_LOCALITY_VERSION: &str = "memory-locality-chacha8-v1";
+/// Contiguous nonwrapping working sets changing every phase_length references.
+/// Background accesses cover the entire universe and may also land in the hot set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryLocalityConfig {
+    pub seed: u64,
+    /// Output limit is 100,000 references, independent of simulation performance.
+    pub reference_count: u64,
+    pub page_count: u64,
+    pub working_set_size: u64,
+    /// Positive phase duration in references, not CPU time.
+    pub phase_length: u64,
+    /// Branch-selection percentage, not the observed proportion inside the set.
+    pub hot_access_percentage: u64,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum MemoryLocalityPattern {
+    LocalityHeavy,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GeneratedMemoryLocality {
+    pub config: MemoryLocalityConfig,
+    pub pattern: MemoryLocalityPattern,
+    pub generator_version: String,
+    pub references: Vec<u64>,
+}
+impl MemoryLocalityConfig {
+    /// Validates every setting even for empty output, before reference allocation.
+    pub fn validate(&self) -> Result<(), Vec<MemoryGenerationValidationError>> {
+        use MemoryGenerationValidationCode as Code;
+        let mut errors = MemoryGenerationConfig {
+            seed: self.seed,
+            reference_count: self.reference_count,
+            page_count: self.page_count,
+        }
+        .validate()
+        .err()
+        .unwrap_or_default();
+        for (field, value) in [
+            ("/workingSetSize", self.working_set_size),
+            ("/phaseLength", self.phase_length),
+            ("/hotAccessPercentage", self.hot_access_percentage),
+        ] {
+            let code = if value > MAX_SAFE_INTEGER {
+                Some(Code::ExceedsMaxSafeInteger)
+            } else if field != "/hotAccessPercentage" && value == 0 {
+                Some(Code::MustBePositive)
+            } else if field == "/workingSetSize" && value > self.page_count {
+                Some(Code::InvalidWorkingSetSize)
+            } else if field == "/hotAccessPercentage" && value > 100 {
+                Some(Code::InvalidPercentage)
+            } else {
+                None
+            };
+            if let Some(code) = code {
+                pattern_issue(&mut errors, field.into(), code);
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+}
+/// Uses the existing ChaCha8 seed expansion and unbiased inclusive sampler.
+/// Each nonempty phase first draws a start in [0, page_count - working_set_size].
+/// Each reference then draws branch [0,99], then a page from the working set if
+/// branch < percentage, otherwise [0,page_count-1]. Even singleton ranges consume
+/// a draw; rejected draws retry immediately. Phase starts may repeat, and the last
+/// phase may be partial. Empty output consumes no draws. No universe/set arrays
+/// are allocated. This synthetic workload implies no replacement-policy ranking.
+pub fn generate_memory_locality(
+    config: &MemoryLocalityConfig,
+) -> Result<GeneratedMemoryLocality, MemoryGenerationError> {
+    config
+        .validate()
+        .map_err(|errors| MemoryGenerationError::InvalidConfiguration { errors })?;
+    let count = usize::try_from(config.reference_count)
+        .map_err(|_| MemoryGenerationError::AllocationFailed {})?;
+    let mut references = Vec::new();
+    references
+        .try_reserve_exact(count)
+        .map_err(|_| MemoryGenerationError::AllocationFailed {})?;
+    let mut next = seeded_draws(config.seed);
+    let mut start = 0;
+    for index in 0..count {
+        let index = u64::try_from(index).map_err(|_| MemoryGenerationError::AllocationFailed {})?;
+        if index % config.phase_length == 0 {
+            start = sample_inclusive(&mut next, 0, config.page_count - config.working_set_size);
+        }
+        references.push(locality_page(config, start, &mut next));
+    }
+    Ok(GeneratedMemoryLocality {
+        config: config.clone(),
+        pattern: MemoryLocalityPattern::LocalityHeavy,
+        generator_version: MEMORY_LOCALITY_VERSION.into(),
+        references,
+    })
+}
+fn locality_page(config: &MemoryLocalityConfig, start: u64, next: &mut impl FnMut() -> u64) -> u64 {
+    let branch = sample_inclusive(&mut *next, 0, 99);
+    if branch < config.hot_access_percentage {
+        // Validated start <= page_count - size, so the sum remains JavaScript-safe.
+        start + sample_inclusive(next, 0, config.working_set_size - 1)
+    } else {
+        sample_inclusive(next, 0, config.page_count - 1)
+    }
+}
+#[cfg(test)]
+mod locality_tests {
+    use super::*;
+    #[test]
+    fn all_hot_draws_stay_in_selected_set() {
+        let config = MemoryLocalityConfig {
+            seed: 0,
+            reference_count: 20,
+            page_count: 100,
+            working_set_size: 7,
+            phase_length: 3,
+            hot_access_percentage: 100,
+        };
+        let mut next = seeded_draws(0);
+        for start in [0, 23, 93] {
+            for _ in 0..100 {
+                assert!((start..start + 7).contains(&locality_page(&config, start, &mut next)));
+            }
+        }
+    }
 }
