@@ -240,6 +240,7 @@ mod tests {
         assert!(output.contains("export type CpuExecutionResult"));
         assert!(output.contains("\"type\": \"preemption\""));
         assert!(output.contains("remainingTime: number"));
+        assert!(output.contains("\"type\": \"quantumExpiration\""));
         assert!(output.contains("aggregates: AggregateMetrics"));
         assert!(output.contains("mean: number | null"));
         assert!(output.contains("p50: number | null"));

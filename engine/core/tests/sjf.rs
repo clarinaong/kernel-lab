@@ -299,7 +299,8 @@ fn arrivals_at_completion_are_emitted_before_selecting_the_next_job() {
             CpuEvent::Arrival { time, .. }
             | CpuEvent::Dispatch { time, .. }
             | CpuEvent::Completion { time, .. }
-            | CpuEvent::Preemption { time, .. } => *time == 6,
+            | CpuEvent::Preemption { time, .. }
+            | CpuEvent::QuantumExpiration { time, .. } => *time == 6,
         })
         .cloned()
         .collect();
@@ -392,13 +393,11 @@ fn invalid_inputs_overhead_unsupported_algorithms_and_timestamp_overflow() {
             context_switch_overhead: 1,
         },
     ));
-    for algorithm in [
-        Algorithm::RoundRobin { time_quantum: 1 },
-        Algorithm::Mlfq {
+    {
+        let algorithm = Algorithm::Mlfq {
             time_quantums: vec![1],
             priority_boost_interval: None,
-        },
-    ] {
+        };
         let mut input = workload(&[]);
         input.algorithm = algorithm.clone();
         assert_eq!(input.validate(), Ok(()));

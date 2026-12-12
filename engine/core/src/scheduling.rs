@@ -1,11 +1,11 @@
-//! CPU workload inputs and deterministic FCFS/SJF/SRTF execution, serialized with camelCase fields and a `type`-tagged policy.
+//! CPU workload inputs and deterministic FCFS/SJF/SRTF/Round Robin execution, serialized with camelCase fields and a `type`-tagged policy.
 //!
 //! Deserialization rejects unknown fields and policies, but does not perform semantic
 //! validation. Call [`CpuWorkload::validate`] before using a workload. All times are
 //! integer simulated ticks, independent of wall-clock time and browser APIs.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -238,6 +238,8 @@ impl CpuWorkload {
 ///
 /// At equal timestamps, completion precedes arrivals (in input order), then dispatch.
 /// If arrivals cause SRTF preemption, all arrivals precede preemption, then dispatch.
+/// At Round Robin slice boundaries, completion precedes arrivals, then (if unfinished)
+/// quantum expiration and requeueing, then dispatch. Completion never emits expiration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(
@@ -255,6 +257,12 @@ pub enum CpuEvent {
     Completion { process_id: String, time: u64 },
     /// SRTF suspends this process after arrivals reveal a strictly shorter ready job.
     Preemption {
+        process_id: String,
+        time: u64,
+        remaining_time: u64,
+    },
+    /// An unfinished Round Robin process exhausts its slice and joins the queue's back.
+    QuantumExpiration {
         process_id: String,
         time: u64,
         remaining_time: u64,
@@ -616,6 +624,7 @@ enum SelectionPolicy {
     Fcfs,
     Sjf,
     Srtf,
+    RoundRobin { time_quantum: u64 },
 }
 
 impl SelectionPolicy {
@@ -626,22 +635,74 @@ impl SelectionPolicy {
         remaining_time: u64,
     ) -> Reverse<(u64, u64, usize)> {
         let priority = match self {
-            Self::Fcfs => 0,
+            Self::Fcfs | Self::RoundRobin { .. } => 0,
             Self::Sjf => process.cpu_burst,
             Self::Srtf => remaining_time,
         };
         Reverse((priority, process.arrival_time, index))
     }
 
-    fn should_preempt(
-        self,
-        remaining_time: u64,
-        ready: &BinaryHeap<Reverse<(u64, u64, usize)>>,
-    ) -> bool {
+    fn should_preempt(self, remaining_time: u64, ready: &ReadyQueue) -> bool {
         matches!(self, Self::Srtf)
             && ready
-                .peek()
-                .is_some_and(|Reverse((shortest, _, _))| *shortest < remaining_time)
+                .shortest_remaining()
+                .is_some_and(|shortest| shortest < remaining_time)
+    }
+
+    fn slice_duration(self, remaining_time: u64) -> u64 {
+        match self {
+            Self::RoundRobin { time_quantum } => time_quantum.min(remaining_time),
+            _ => remaining_time,
+        }
+    }
+}
+
+// Round Robin uses FIFO insertion order; the other policies retain their priority keys.
+enum ReadyQueue {
+    Priority(BinaryHeap<Reverse<(u64, u64, usize)>>),
+    Fifo(VecDeque<usize>),
+}
+
+impl ReadyQueue {
+    fn new(policy: SelectionPolicy) -> Self {
+        match policy {
+            SelectionPolicy::RoundRobin { .. } => Self::Fifo(VecDeque::new()),
+            _ => Self::Priority(BinaryHeap::new()),
+        }
+    }
+
+    fn push(
+        &mut self,
+        policy: SelectionPolicy,
+        process: &ProcessInput,
+        index: usize,
+        remaining_time: u64,
+    ) {
+        match self {
+            Self::Priority(queue) => queue.push(policy.ready_key(process, index, remaining_time)),
+            Self::Fifo(queue) => queue.push_back(index),
+        }
+    }
+
+    fn pop(&mut self) -> Option<usize> {
+        match self {
+            Self::Priority(queue) => queue.pop().map(|Reverse((_, _, index))| index),
+            Self::Fifo(queue) => queue.pop_front(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Priority(queue) => queue.is_empty(),
+            Self::Fifo(queue) => queue.is_empty(),
+        }
+    }
+
+    fn shortest_remaining(&self) -> Option<u64> {
+        match self {
+            Self::Priority(queue) => queue.peek().map(|Reverse((shortest, _, _))| *shortest),
+            Self::Fifo(_) => None,
+        }
     }
 }
 
@@ -697,7 +758,7 @@ pub fn execute_fcfs_with_options(
     )
 }
 
-/// Executes single-core FCFS, non-preemptive SJF, or SRTF with zero context-switch overhead.
+/// Executes single-core FCFS, SJF, SRTF, or Round Robin with zero context-switch overhead.
 ///
 /// SJF chooses the shortest burst among arrived, unfinished processes whenever the CPU
 /// becomes available. Equal bursts are ordered by arrival time, then original input
@@ -708,7 +769,15 @@ pub fn execute_fcfs_with_options(
 /// All arrivals at a timestamp precede the preemption decision, preemption event, and
 /// replacement dispatch. Resumptions emit dispatch without resetting first-dispatch time.
 /// Execution intervals split only at actual preemptions or completions, never merely
-/// at arrivals. No policy mutates caller inputs.
+/// at arrivals. Round Robin instead records one interval per slice, dispatching the
+/// front of a FIFO queue for min(quantum, remaining duration). Arrivals join the back
+/// chronologically, with input-order ties, without interrupting a slice. At a slice
+/// boundary, completion comes first if finished, then arrivals; an unfinished process
+/// emits quantum expiration and joins the back before the next dispatch. An arrival
+/// exactly at expiration therefore precedes the expired process in the queue.
+/// Completion at the boundary suppresses expiration. A lone unfinished process is
+/// dispatched again immediately, with first-dispatch time preserved. Slice duration
+/// is bounded before checked timestamp addition. No policy mutates caller inputs.
 ///
 /// All policies share validation, checked timestamps, per-process and aggregate metrics,
 /// and the trace/summary collection gate. An empty ready queue jumps to the next arrival.
@@ -716,7 +785,7 @@ pub fn execute_fcfs_with_options(
 /// arrivals during a burst retain their actual timestamps. Summary collects no history.
 /// Time starts at zero; empty workloads finish at zero. Intervals are half-open.
 /// Metrics retain original input order. For FCFS and SJF, waiting equals response;
-/// for SRTF, waiting also includes time spent ready after preemption.
+/// for SRTF and Round Robin, waiting also includes time spent ready between CPU segments.
 /// Other algorithms and nonzero overhead are explicitly unsupported.
 pub fn execute_cpu(
     workload: &CpuWorkload,
@@ -741,6 +810,9 @@ fn execute_cpu_internal(
         (Algorithm::Fcfs {}, _) => SelectionPolicy::Fcfs,
         (Algorithm::Sjf {}, false) => SelectionPolicy::Sjf,
         (Algorithm::Srtf {}, false) => SelectionPolicy::Srtf,
+        (Algorithm::RoundRobin { time_quantum }, false) => SelectionPolicy::RoundRobin {
+            time_quantum: *time_quantum,
+        },
         _ => {
             return Err(ExecutionError::UnsupportedAlgorithm {
                 algorithm: workload.algorithm.clone(),
@@ -768,7 +840,7 @@ fn execute_cpu_internal(
         .map(|process| process.cpu_burst)
         .collect();
     let mut arrivals = order.iter().peekable();
-    let mut ready = BinaryHeap::new();
+    let mut ready = ReadyQueue::new(policy);
     while !ready.is_empty() || arrivals.peek().is_some() {
         if ready.is_empty()
             && let Some(&&next) = arrivals.peek()
@@ -795,14 +867,23 @@ fn execute_cpu_internal(
                     time: arriving.arrival_time,
                 })
             });
-            ready.push(policy.ready_key(arriving, next, remaining[next]));
+            ready.push(policy, arriving, next, remaining[next]);
             arrivals.next();
         }
-        let Some(Reverse((_, _, index))) = ready.pop() else {
+        let Some(index) = ready.pop() else {
             break;
         };
         let process = &workload.processes[index];
         let segment_start = run.final_time;
+        let slice_duration = policy.slice_duration(remaining[index]);
+        let slice_end = segment_start
+            .checked_add(slice_duration)
+            .filter(|&time| time <= MAX_SAFE_INTEGER)
+            .ok_or_else(|| ExecutionError::TimestampOverflow {
+                process_id: process.id.clone(),
+                start: segment_start,
+                cpu_burst: slice_duration,
+            })?;
         timestamps[index]
             .first_dispatch
             .get_or_insert(segment_start);
@@ -814,16 +895,8 @@ fn execute_cpu_internal(
         });
         loop {
             let start = run.final_time;
-            let completion = start
-                .checked_add(remaining[index])
-                .filter(|&time| time <= MAX_SAFE_INTEGER)
-                .ok_or_else(|| ExecutionError::TimestampOverflow {
-                    process_id: process.id.clone(),
-                    start,
-                    cpu_burst: remaining[index],
-                })?;
-            let next_time = arrivals.peek().map_or(completion, |&&next| {
-                workload.processes[next].arrival_time.min(completion)
+            let next_time = arrivals.peek().map_or(slice_end, |&&next| {
+                workload.processes[next].arrival_time.min(slice_end)
             });
             let invalid = || ExecutionError::InconsistentProcessState {
                 process_id: process.id.clone(),
@@ -850,7 +923,7 @@ fn execute_cpu_internal(
                 });
                 break;
             }
-            // Consume the entire arrival batch before deciding whether to preempt.
+            // Admit the entire batch before preemption or Round Robin requeueing.
             while let Some(&&next) = arrivals.peek() {
                 let arriving = &workload.processes[next];
                 if arriving.arrival_time > next_time {
@@ -862,8 +935,24 @@ fn execute_cpu_internal(
                         time: arriving.arrival_time,
                     });
                 });
-                ready.push(policy.ready_key(arriving, next, remaining[next]));
+                ready.push(policy, arriving, next, remaining[next]);
                 arrivals.next();
+            }
+            if next_time == slice_end {
+                trace.collect(|history| {
+                    history.intervals.push(CpuInterval::Execution {
+                        process_id: process.id.clone(),
+                        start: segment_start,
+                        end: next_time,
+                    });
+                    history.events.push(CpuEvent::QuantumExpiration {
+                        process_id: process.id.clone(),
+                        time: next_time,
+                        remaining_time: remaining[index],
+                    });
+                });
+                ready.push(policy, process, index, remaining[index]);
+                break;
             }
             if policy.should_preempt(remaining[index], &ready) {
                 trace.collect(|history| {
@@ -878,7 +967,7 @@ fn execute_cpu_internal(
                         remaining_time: remaining[index],
                     });
                 });
-                ready.push(policy.ready_key(process, index, remaining[index]));
+                ready.push(policy, process, index, remaining[index]);
                 break;
             }
         }
@@ -921,7 +1010,12 @@ mod tests {
             algorithm: Algorithm::Fcfs {},
             context_switch_overhead: 0,
         };
-        for algorithm in [Algorithm::Fcfs {}, Algorithm::Sjf {}, Algorithm::Srtf {}] {
+        for algorithm in [
+            Algorithm::Fcfs {},
+            Algorithm::Sjf {},
+            Algorithm::Srtf {},
+            Algorithm::RoundRobin { time_quantum: 2 },
+        ] {
             workload.algorithm = algorithm;
             let mut summary_collector = TraceCollector::new(CpuOutputMode::Summary);
             let summary = execute_cpu_internal(&workload, &mut summary_collector, false).unwrap();

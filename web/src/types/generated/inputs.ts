@@ -85,9 +85,11 @@ code: SchedulingValidationCode, };
  *
  * At equal timestamps, completion precedes arrivals (in input order), then dispatch.
  * If arrivals cause SRTF preemption, all arrivals precede preemption, then dispatch.
+ * At Round Robin slice boundaries, completion precedes arrivals, then (if unfinished)
+ * quantum expiration and requeueing, then dispatch. Completion never emits expiration.
  */
 
-export type CpuEvent = { "type": "arrival", processId: string, time: number, } | { "type": "dispatch", processId: string, time: number, } | { "type": "completion", processId: string, time: number, } | { "type": "preemption", processId: string, time: number, remainingTime: number, };
+export type CpuEvent = { "type": "arrival", processId: string, time: number, } | { "type": "dispatch", processId: string, time: number, } | { "type": "completion", processId: string, time: number, } | { "type": "preemption", processId: string, time: number, remainingTime: number, } | { "type": "quantumExpiration", processId: string, time: number, remainingTime: number, };
 
 /**
  * A nonempty half-open CPU interval `[start, end)`.

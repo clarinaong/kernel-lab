@@ -397,13 +397,11 @@ fn validation_support_and_overflow_errors_match_in_both_modes() {
             },
         ));
     }
-    for algorithm in [
-        Algorithm::RoundRobin { time_quantum: 1 },
-        Algorithm::Mlfq {
+    {
+        let algorithm = Algorithm::Mlfq {
             time_quantums: vec![1],
             priority_boost_interval: None,
-        },
-    ] {
+        };
         let mut input = workload(&[]);
         input.algorithm = algorithm.clone();
         assert_eq!(input.validate(), Ok(()));
