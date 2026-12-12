@@ -4,6 +4,7 @@
 //! not unsigned integers. Call [`MemoryWorkload::validate`] afterward for semantic
 //! validation. [`execute_fifo`] validates inputs and executes FIFO without browser APIs.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
@@ -289,11 +290,15 @@ pub fn execute_fifo_with_options(
     execute_memory(workload, options)
 }
 
-/// Executes FIFO or LRU with shared frame management, metrics, and trace collection.
+/// Executes FIFO, LRU, or Optimal with shared frame management, metrics, and trace collection.
 /// LRU orders resident pages by their last reference index; every hit refreshes
 /// recency. The oldest access is evicted in logarithmic time without frame scans.
 /// Events retain every access, allowing recency display without victim selection.
 /// Summary retains only occupied frames and metrics, never reference history.
+/// Optimal is an offline theoretical baseline using future knowledge. A reverse
+/// pass records the next use strictly after each reference. Its ordered victim
+/// set contains one entry per resident page: farthest use first, with no future
+/// use preceding finite uses, and lowest frame index breaking ties.
 pub fn execute_memory(
     workload: &MemoryWorkload,
     options: MemoryExecutionOptions,
@@ -301,7 +306,10 @@ pub fn execute_memory(
     workload
         .validate()
         .map_err(|errors| ExecutionError::InvalidInput { errors })?;
-    if !matches!(workload.algorithm, Algorithm::Fifo {} | Algorithm::Lru {}) {
+    if !matches!(
+        workload.algorithm,
+        Algorithm::Fifo {} | Algorithm::Lru {} | Algorithm::Optimal {}
+    ) {
         return Err(ExecutionError::UnsupportedAlgorithm {
             algorithm: workload.algorithm.clone(),
         });
@@ -324,6 +332,27 @@ pub fn execute_memory(
     let mut resident = HashMap::new();
     let mut fifo = VecDeque::new();
     let lru = matches!(workload.algorithm, Algorithm::Lru {});
+    let optimal = matches!(workload.algorithm, Algorithm::Optimal {});
+    let mut next_uses = Vec::new();
+    if optimal {
+        next_uses
+            .try_reserve(workload.references.len())
+            .map_err(|_| ExecutionError::AllocationFailed {})?;
+        next_uses.resize(workload.references.len(), u64::MAX);
+        let mut future = HashMap::new();
+        for (index, &page) in workload.references.iter().enumerate().rev() {
+            next_uses[index] = future.get(&page).copied().unwrap_or(u64::MAX);
+            future
+                .try_reserve(1)
+                .map_err(|_| ExecutionError::AllocationFailed {})?;
+            future.insert(
+                page,
+                u64::try_from(index).map_err(|_| ExecutionError::ArithmeticOverflow {})?,
+            );
+        }
+    }
+    let mut victims = BTreeSet::new();
+    let mut resident_next = HashMap::new();
     let mut recency = BTreeSet::new();
     let mut last_access = HashMap::new();
     let mut metrics = MemoryMetrics::default();
@@ -341,7 +370,7 @@ pub fn execute_memory(
                 frames
                     .try_reserve(1)
                     .map_err(|_| ExecutionError::AllocationFailed {})?;
-                if !lru {
+                if !lru && !optimal {
                     fifo.try_reserve(1)
                         .map_err(|_| ExecutionError::AllocationFailed {})?;
                 }
@@ -351,7 +380,15 @@ pub fn execute_memory(
                 });
                 (occupied, None)
             } else {
-                let (victim, frame_index) = if lru {
+                let (victim, frame_index) = if optimal {
+                    let (Reverse(next), frame_index, victim) = victims
+                        .pop_first()
+                        .ok_or(ExecutionError::InconsistentFrameState {})?;
+                    if resident_next.remove(&victim) != Some(next) {
+                        return Err(ExecutionError::InconsistentFrameState {});
+                    }
+                    (victim, frame_index)
+                } else if lru {
                     let (last, victim) = recency
                         .pop_first()
                         .ok_or(ExecutionError::InconsistentFrameState {})?;
@@ -384,7 +421,7 @@ pub fn execute_memory(
                 .try_reserve(1)
                 .map_err(|_| ExecutionError::AllocationFailed {})?;
             resident.insert(page, frame_index);
-            if !lru {
+            if !lru && !optimal {
                 fifo.push_back((page, frame_index));
             }
             (ReferenceOutcome::Fault, frame_index, evicted_page)
@@ -398,6 +435,17 @@ pub fn execute_memory(
                 .map_err(|_| ExecutionError::AllocationFailed {})?;
             last_access.insert(page, reference_index);
             recency.insert((reference_index, page));
+        }
+        if optimal {
+            if let Some(previous) = resident_next.remove(&page) {
+                victims.remove(&(Reverse(previous), frame_index, page));
+            }
+            let next = next_uses[index];
+            resident_next
+                .try_reserve(1)
+                .map_err(|_| ExecutionError::AllocationFailed {})?;
+            resident_next.insert(page, next);
+            victims.insert((Reverse(next), frame_index, page));
         }
         collect_event(&mut events, || MemoryEvent {
             reference_index,
