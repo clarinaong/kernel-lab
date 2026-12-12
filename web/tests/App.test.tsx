@@ -1,6 +1,10 @@
-import { render, screen, within } from '@testing-library/react';
-import { expect, test } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, expect, test } from 'vitest';
 import App from '../src/App';
+
+afterEach(() => {
+  window.history.replaceState(null, '', window.location.pathname);
+});
 
 test('renders the KernelLab heading inside the main landmark', () => {
   render(<App />);
@@ -12,4 +16,54 @@ test('renders the KernelLab heading inside the main landmark', () => {
   });
 
   expect(heading).toBeInTheDocument();
+});
+
+test('destinations, active state, route focus, and unknown routes', async () => {
+  render(<App />);
+  const nav = screen.getByRole('navigation', { name: 'Primary' });
+  for (const [path, label, title] of [
+    ['/', 'Home', 'KernelLab'],
+    ['/cpu', 'CPU Scheduling', 'CPU Scheduling'],
+    ['/memory', 'Page Replacement', 'Page Replacement'],
+    ['/experiments', 'Experiments', 'Experiments'],
+    ['/saved', 'Saved Experiments', 'Saved Experiments'],
+    ['/about', 'About', 'About KernelLab'],
+  ]) {
+    expect(within(nav).getByRole('link', { name: label })).toHaveAttribute(
+      'href',
+      `#${path}`,
+    );
+    await act(async () => {
+      window.location.hash = `#${path}`;
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    expect(within(nav).getByRole('link', { name: label })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(
+      screen.getByRole('heading', { level: 1, name: title }),
+    ).toBeInTheDocument();
+    if (path !== '/')
+      expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+  }
+  await act(async () => {
+    window.location.hash = '#/unknown';
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  });
+  expect(screen.getByRole('heading', { name: 'Page not found' })).toHaveFocus();
+  expect(screen.getByRole('link', { name: 'Return home' })).toHaveAttribute(
+    'href',
+    '#/',
+  );
+});
+test('preserves initial focus and supports skip to content', () => {
+  const button = document.createElement('button');
+  document.body.append(button);
+  button.focus();
+  render(<App />);
+  expect(button).toHaveFocus();
+  fireEvent.click(screen.getByRole('link', { name: 'Skip to content' }));
+  expect(screen.getByRole('main')).toHaveFocus();
+  button.remove();
 });
