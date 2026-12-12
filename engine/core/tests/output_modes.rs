@@ -1,6 +1,6 @@
 use kernellab_core::scheduling::{
-    Algorithm, CpuExecutionOptions, CpuExecutionResult, CpuOutputMode, CpuTrace, CpuWorkload,
-    ExecutionError, MAX_SAFE_INTEGER, ProcessInput, execute_fcfs, execute_fcfs_with_options,
+    Algorithm, CpuExecutionOptions, CpuExecutionResult, CpuOutputMode, CpuWorkload, ExecutionError,
+    MAX_SAFE_INTEGER, ProcessInput, execute_fcfs, execute_fcfs_with_options,
 };
 use serde_json::json;
 
@@ -77,10 +77,10 @@ fn summary_omission_is_distinct_from_a_collected_empty_trace() {
     let input = workload(&[]);
     let trace = execute_fcfs_with_options(&input, options(CpuOutputMode::Trace)).unwrap();
     let summary = execute_fcfs_with_options(&input, options(CpuOutputMode::Summary)).unwrap();
-    assert_eq!(trace.trace, Some(CpuTrace::default()));
+    assert!(trace.trace.as_ref().unwrap().inspection.is_some());
     assert_eq!(
         serde_json::to_value(trace).unwrap()["trace"],
-        json!({"events":[], "intervals":[]})
+        json!({"events":[], "intervals":[], "inspection":{"initial":{"cpu":{"type":"idle"},"processes":[],"readyQueues":[[]]},"changes":[]}})
     );
     let encoded = serde_json::to_value(summary).unwrap();
     assert!(encoded.as_object().unwrap().contains_key("trace"));

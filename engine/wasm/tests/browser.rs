@@ -246,3 +246,45 @@ fn execution_limits_apply_to_summary_and_trace() {
         );
     }
 }
+
+#[wasm_bindgen_test]
+fn inspection_serializes_initial_state_and_event_aligned_changes_as_numbers() {
+    let run = execute(
+        "({processes:[{id:'P1',arrivalTime:0,cpuBurst:5},{id:'P2',arrivalTime:1,cpuBurst:2}],algorithm:{type:'fcfs'},contextSwitchOverhead:0})",
+        "({outputMode:'trace'})",
+    );
+    let trace = &run["result"]["trace"];
+    let history = &trace["inspection"];
+    assert_eq!(history["initial"]["cpu"], json!({"type":"idle"}));
+    assert_eq!(history["initial"]["readyQueues"], json!([[]]));
+    assert_eq!(
+        history["initial"]["processes"][0],
+        json!({"processIndex":0,"state":"notArrived","remainingTime":5,"queueLevel":null,"remainingBudget":null})
+    );
+    assert_eq!(
+        history["changes"].as_array().unwrap().len(),
+        trace["events"].as_array().unwrap().len()
+    );
+    assert_eq!(
+        history["changes"][0]["readyQueueChanges"],
+        json!([{"queueLevel":0,"start":0,"deleteCount":0,"insert":[0]}])
+    );
+    assert_eq!(
+        history["changes"][1]["cpu"],
+        json!({"type":"running","processIndex":0})
+    );
+    assert_eq!(history["changes"][2]["processes"][0]["remainingTime"], 4);
+}
+
+#[wasm_bindgen_test]
+fn finite_trace_exhausts_added_inspection_budget_while_summary_needs_no_history() {
+    let input = "({processes:[{id:'P',arrivalTime:0,cpuBurst:15000}],algorithm:{type:'roundRobin',timeQuantum:1},contextSwitchOverhead:0})";
+    assert_eq!(
+        execute(input, "({outputMode:'trace'})"),
+        json!({"status":"failed","error":{"type":"executionLimitExceeded"}})
+    );
+    let summary = execute(input, "({outputMode:'summary'})");
+    assert_eq!(summary["status"], "completed");
+    assert_eq!(summary["result"]["finalTime"], 15000);
+    assert!(summary["result"]["trace"].is_null());
+}

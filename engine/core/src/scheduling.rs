@@ -12,6 +12,12 @@ use std::slice::Iter;
 
 use serde::{Deserialize, Serialize};
 
+mod inspection;
+pub use inspection::{
+    CpuInspection, CpuProcessState, CpuProcessStatus, CpuQueueChange, CpuState, CpuStateChange,
+    CpuStatus,
+};
+
 /// Largest JavaScript safe integer (2^53 - 1).
 pub const MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
 
@@ -444,13 +450,17 @@ pub struct CpuExecutionOptions {
 }
 
 /// Collected chronological events and half-open execution/idle intervals.
-/// A collected trace for an empty workload contains two empty arrays.
+/// Empty workloads have empty event/interval arrays and an initial inspection state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CpuTrace {
     pub events: Vec<CpuEvent>,
     pub intervals: Vec<CpuInterval>,
+    /// None for older traces; new trace executions include authoritative inspection changes.
+    #[serde(default)]
+    #[cfg_attr(feature = "typescript", ts(optional = nullable))]
+    pub inspection: Option<CpuInspection>,
 }
 
 /// Completed CPU execution with explicitly optional history.
@@ -468,7 +478,8 @@ pub struct CpuExecutionResult {
 
 /// Resource limits independent of scheduling policy and simulated time.
 /// Steps count dispatch loops, running boundaries, arrival admissions, and boost
-/// queue visits/resets (also in summary mode). Records count events plus intervals.
+/// queue visits/resets (also in summary mode), plus trace inspection queue enumeration.
+/// Records count events, intervals, and inspection state/queue entries.
 #[derive(Debug, Clone, Copy)]
 pub struct CpuExecutionLimits {
     pub scheduling_steps: u64,
@@ -1511,6 +1522,14 @@ fn execute_cpu_internal(
         context_switch_time,
         context_switch_count,
     )?;
+    if let Some(history) = &mut trace.history {
+        history.inspection = Some(inspection::build(
+            workload,
+            policy,
+            &history.events,
+            &mut trace.limits,
+        )?);
+    }
     run.trace = trace.history.take();
     Ok(run)
 }

@@ -232,12 +232,58 @@ export type CpuOutputMode = "trace" | "summary";
 
 export type CpuExecutionOptions = { outputMode: CpuOutputMode, };
 
+export type CpuProcessStatus = "notArrived" | "ready" | "running" | "completed";
+
+export type CpuStatus = { "type": "idle" } | { "type": "running", processIndex: number, } | { "type": "contextSwitch" };
+
 /**
- * Collected chronological events and half-open execution/idle intervals.
- * A collected trace for an empty workload contains two empty arrays.
+ * Indices refer to the successful workload's original process order.
+ * Queue metadata is null for not-arrived and completed processes.
  */
 
-export type CpuTrace = { events: Array<CpuEvent>, intervals: Array<CpuInterval>, };
+export type CpuProcessState = { processIndex: number, state: CpuProcessStatus, remainingTime: number, queueLevel: number | null, remainingBudget: number | null, };
+
+export type CpuState = { cpu: CpuStatus,
+/**
+ * Exact dispatch order, one queue for non-MLFQ policies; MLFQ highest first.
+ */
+readyQueues: Array<Array<number>>, processes: Array<CpuProcessState>, };
+
+/**
+ * Explicit splice into one ready queue. Apply changes in listed order;
+ * positions and inserted process indices are authoritative Rust output.
+ */
+
+export type CpuQueueChange = { queueLevel: number, start: number, deleteCount: number, insert: Array<number>, };
+
+/**
+ * Apply process replacements by process_index and ready queue splices in order.
+ * No policy, timing, or queue-order calculation is needed by consumers.
+ */
+
+export type CpuStateChange = { cpu: CpuStatus, processes: Array<CpuProcessState>, readyQueueChanges: Array<CpuQueueChange>, };
+
+/**
+ * Initial state precedes all arrivals, including time-zero arrivals. changes[i]
+ * is immediately after events[i], preserving same-time event order. Expiration
+ * includes requeueing; a following queueLevelChange applies demotion and budget
+ * renewal at that boundary. At the lowest level (no level-change event), renewal
+ * occurs at expiration. queueDispatch is metadata for dispatch. A boost
+ * requeues a running process immediately; its priorityPreemption is metadata.
+ */
+
+export type CpuInspection = { initial: CpuState, changes: Array<CpuStateChange>, };
+
+/**
+ * Collected chronological events and half-open execution/idle intervals.
+ * Empty workloads have empty event/interval arrays and an initial inspection state.
+ */
+
+export type CpuTrace = { events: Array<CpuEvent>, intervals: Array<CpuInterval>,
+/**
+ * None for older traces; new trace executions include authoritative inspection changes.
+ */
+inspection?: CpuInspection | null, };
 
 /**
  * Completed CPU execution with explicitly optional history.

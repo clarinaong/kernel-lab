@@ -9,6 +9,7 @@ import type { CpuDraft, Policy, ProcessDraft } from './draft';
 import { createCpuStore } from './store';
 import { CpuResults } from './results';
 import { CpuTimeline } from './timeline';
+import { CpuInspectionPanel } from './inspection';
 
 const policies: { value: Policy; label: string }[] = [
   { value: 'fcfs', label: 'FCFS' },
@@ -246,7 +247,12 @@ export function CpuScreen() {
             </fieldset>
           </form>
         }
-        visualization={<CpuTimeline run={state.completed} />}
+        visualization={
+          <div className="space-y-6">
+            <CpuTimeline run={state.completed} />
+            {state.completed && <CpuInspectionPanel run={state.completed} />}
+          </div>
+        }
         metrics={
           state.completed ? (
             <CpuResults run={state.completed} />

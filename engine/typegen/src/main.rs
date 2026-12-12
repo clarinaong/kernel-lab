@@ -37,6 +37,13 @@ fn declarations() -> String {
     append::<scheduling::CpuRun>(&mut output, &config);
     append::<scheduling::CpuOutputMode>(&mut output, &config);
     append::<scheduling::CpuExecutionOptions>(&mut output, &config);
+    append::<scheduling::CpuProcessStatus>(&mut output, &config);
+    append::<scheduling::CpuStatus>(&mut output, &config);
+    append::<scheduling::CpuProcessState>(&mut output, &config);
+    append::<scheduling::CpuState>(&mut output, &config);
+    append::<scheduling::CpuQueueChange>(&mut output, &config);
+    append::<scheduling::CpuStateChange>(&mut output, &config);
+    append::<scheduling::CpuInspection>(&mut output, &config);
     append::<scheduling::CpuTrace>(&mut output, &config);
     append::<scheduling::CpuExecutionResult>(&mut output, &config);
     append::<scheduling::ExecutionError>(&mut output, &config);

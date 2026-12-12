@@ -334,6 +334,14 @@ for (const known of knownCases) {
     expect(trace.result.metrics.map((metric) => metric.completionTime)).toEqual(
       known.completion,
     );
+    expect(trace.result.trace?.inspection?.changes).toHaveLength(
+      trace.result.trace?.events.length ?? 0,
+    );
+    expect(
+      trace.result.trace?.inspection?.initial.processes.map(
+        (process) => process.state,
+      ),
+    ).toEqual(known.input.processes.map(() => 'notArrived'));
     expect(summary.result).toEqual({ ...trace.result, trace: null });
     expect(trace.result.finalTime).toBe(known.intervals.at(-1)![2]);
     if (known.name === 'context switching') {

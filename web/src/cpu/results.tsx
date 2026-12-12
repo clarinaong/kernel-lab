@@ -49,7 +49,7 @@ export function CpuResults({ run }: { run: CompletedRun }) {
     <section aria-labelledby="cpu-results-heading" className="space-y-6">
       <div>
         <h2 id="cpu-results-heading" className="text-xl font-semibold">
-          Simulation results
+          Completed-run metrics
         </h2>
         <p className="mt-2 text-secondary">
           {labels[run.configuration.algorithm.type]} ·{' '}

@@ -21,8 +21,8 @@ fn exact_step_and_record_budgets_preserve_results() {
     for output_mode in [CpuOutputMode::Trace, CpuOutputMode::Summary] {
         let options = CpuExecutionOptions { output_mode };
         let limits = CpuExecutionLimits {
-            scheduling_steps: 3,
-            trace_records: 4,
+            scheduling_steps: 7,
+            trace_records: 16,
         };
         assert_eq!(
             execute_cpu_with_limits(&input, options, limits),
@@ -51,7 +51,7 @@ fn exact_step_and_record_budgets_preserve_results() {
                     &input,
                     options,
                     CpuExecutionLimits {
-                        trace_records: 3,
+                        trace_records: 15,
                         ..limits
                     }
                 ),

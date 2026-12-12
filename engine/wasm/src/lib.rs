@@ -99,7 +99,7 @@ pub enum CpuRunResult {
 }
 
 // Browser resource caps, independent of policy semantics or simulated duration.
-// Both modes consume steps; trace mode additionally caps retained events + intervals.
+// Both modes consume steps; trace mode additionally caps retained events, intervals, and inspection entries.
 const BROWSER_LIMITS: scheduling::CpuExecutionLimits = scheduling::CpuExecutionLimits {
     scheduling_steps: 100_000,
     trace_records: 100_000,

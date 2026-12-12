@@ -37,7 +37,9 @@ for (const theme of ['light', 'dark']) {
       await run.focus();
       await expect(run).toBeFocused();
       await page.keyboard.press('Enter');
-      const results = page.getByRole('region', { name: 'Simulation results' });
+      const results = page.getByRole('region', {
+        name: 'Completed-run metrics',
+      });
       await expect(results).toBeVisible();
       await expect(page.getByRole('status')).toHaveText(
         'Simulation complete. Results are available below.',
@@ -122,6 +124,46 @@ for (const theme of ['light', 'dark']) {
           element.scrollLeft = 0;
         });
       }
+      const inspector = page.getByRole('region', {
+        name: 'CPU state inspection',
+        exact: true,
+      });
+      const boundary = inspector.getByLabel('Inspect trace boundary');
+      await expect(boundary).toHaveValue('0');
+      const states = inspector.getByRole('table', {
+        name: 'Process states (simulated ticks)',
+      });
+      await expect(
+        states.getByRole('cell', { name: 'Not arrived', exact: true }),
+      ).toHaveCount(3);
+      await boundary.selectOption('3');
+      await expect(
+        inspector.getByRole('list', {
+          name: 'Ready queue 0 in dispatch order',
+        }),
+      ).toHaveText('2 · P2');
+      await expect(states.getByRole('row').nth(1).getByRole('cell')).toHaveText(
+        ['Running', '4'],
+      );
+      await expect(
+        inspector.getByText('Event 2 · 1 simulated ticks · Arrival · P2', {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        results
+          .locator('dl')
+          .filter({
+            has: page
+              .locator('dt')
+              .getByText('Total duration', { exact: true }),
+          })
+          .locator('dd .numeric-data'),
+      ).toHaveText('8');
+      await inspector.screenshot({
+        path: `/private/tmp/kernellab-inspection-${theme}-${width}.png`,
+      });
+      await boundary.selectOption('0');
       expect(workers).toHaveLength(1);
       expect(wasm).toEqual([200]);
       expect(errors).toEqual([]);
@@ -130,18 +172,28 @@ for (const theme of ['light', 'dark']) {
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
       ).toBe(true);
+      await page.evaluate(async () => {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+      });
       await page.screenshot({
         path: `/private/tmp/kernellab-cpu-${theme}-${width}.png`,
         fullPage: true,
       });
+      await boundary.selectOption('3');
       await page.getByLabel('Context-switch overhead').fill('1');
       await expect(page.getByRole('table')).toHaveCount(0);
+      await expect(page.getByLabel('Inspect trace boundary')).toHaveCount(0);
       await expect(
         page.getByRole('img', { name: 'CPU execution timeline' }),
       ).toHaveCount(0);
       await expect(
         page.getByRole('heading', { name: 'Ready to run' }),
       ).toBeVisible();
+      await run.click();
+      await expect(page.getByLabel('Inspect trace boundary')).toHaveValue('0');
     });
   }
 }
@@ -305,4 +357,55 @@ test('large traces show an explicit display limit while keeping engine metrics',
   await expect(
     page.getByRole('table', { name: 'Per-process metrics (simulated ticks)' }),
   ).toBeVisible();
+});
+
+test('MLFQ inspection shows the engine boost order and reset budgets', async ({
+  page,
+}) => {
+  await page.goto('./#/cpu');
+  await page
+    .getByRole('button', { name: 'Remove process 3', exact: true })
+    .click();
+  await page
+    .getByRole('group', { name: 'Process 1', exact: true })
+    .getByLabel('CPU burst')
+    .fill('8');
+  const second = page.getByRole('group', { name: 'Process 2', exact: true });
+  await second.getByLabel('Arrival time').fill('0');
+  await second.getByLabel('CPU burst').fill('8');
+  await page.getByLabel('Scheduling algorithm').selectOption('mlfq');
+  await page.getByLabel('Queue quantums').fill('2,4');
+  await page.getByLabel('Priority-boost interval').fill('6');
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  const boundary = page.getByLabel('Inspect trace boundary');
+  await expect(boundary).toHaveValue('0');
+  const boost = boundary.getByRole('option', {
+    name: /^Event \d+ · 6 ticks · Priority boost$/,
+  });
+  const value = await boost.getAttribute('value');
+  if (value === null) throw new Error('Expected a recorded priority boost');
+  await boundary.selectOption(value);
+  const inspector = page.getByRole('region', {
+    name: 'CPU state inspection',
+    exact: true,
+  });
+  await expect(
+    inspector.getByRole('list', { name: 'Ready queue 0 in dispatch order' }),
+  ).toHaveText('2 · P21 · P1');
+  await expect(
+    inspector.getByText('CPU idle · no running process'),
+  ).toBeVisible();
+  const table = inspector.getByRole('table');
+  await expect(table.getByRole('row').nth(1).getByRole('cell')).toHaveText([
+    'Ready',
+    '4',
+    '0',
+    '2',
+  ]);
+  await expect(table.getByRole('row').nth(2).getByRole('cell')).toHaveText([
+    'Ready',
+    '6',
+    '0',
+    '2',
+  ]);
 });

@@ -235,7 +235,7 @@ test('runs through the worker in trace mode, displays metrics in input order, an
   clients[0].executeCpu.mockResolvedValue(completed);
   await act(async () => run());
   expect(
-    screen.getByRole('heading', { name: 'Simulation results' }),
+    screen.getByRole('heading', { name: 'Completed-run metrics' }),
   ).toBeVisible();
   expect(screen.getByRole('status')).toHaveTextContent(
     'Simulation complete. Results are available below.',
