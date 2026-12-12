@@ -1,6 +1,6 @@
 use kernellab_core::scheduling::{
     Algorithm, CpuEvent, CpuInterval, CpuRun, CpuWorkload, ExecutionError, MAX_SAFE_INTEGER,
-    ProcessInput, execute_fcfs,
+    ProcessInput, ProcessMetrics, execute_fcfs,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -25,14 +25,67 @@ fn round_trip<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(val
     assert_eq!(&serde_json::from_str::<T>(&encoded).unwrap(), value);
 }
 
+// Check metrics and their relationship to the unchanged trace for every successful case.
+fn execute(input: &CpuWorkload) -> CpuRun {
+    let run = execute_fcfs(input).unwrap();
+    assert_eq!(run.metrics.len(), input.processes.len());
+    for (process, metrics) in input.processes.iter().zip(&run.metrics) {
+        assert_eq!(metrics.process_id, process.id);
+        assert!(
+            metrics.completion_time >= process.arrival_time.checked_add(process.cpu_burst).unwrap()
+        );
+        assert_eq!(
+            metrics.turnaround_time,
+            metrics.waiting_time.checked_add(process.cpu_burst).unwrap()
+        );
+        assert_eq!(metrics.waiting_time, metrics.response_time);
+        assert_eq!(
+            metrics.turnaround_time,
+            metrics
+                .completion_time
+                .checked_sub(process.arrival_time)
+                .unwrap()
+        );
+        for time in [
+            metrics.completion_time,
+            metrics.turnaround_time,
+            metrics.waiting_time,
+            metrics.response_time,
+        ] {
+            // All metrics are unsigned, so nonnegativity is enforced by their types.
+            assert!(time <= MAX_SAFE_INTEGER);
+        }
+        let dispatch = process
+            .arrival_time
+            .checked_add(metrics.response_time)
+            .unwrap();
+        assert!(run.events.contains(&CpuEvent::Dispatch {
+            process_id: process.id.clone(),
+            time: dispatch
+        }));
+        assert!(run.events.contains(&CpuEvent::Completion {
+            process_id: process.id.clone(),
+            time: metrics.completion_time
+        }));
+        assert!(run.intervals.contains(&CpuInterval::Execution {
+            process_id: process.id.clone(),
+            start: dispatch,
+            end: metrics.completion_time
+        }));
+        round_trip(metrics);
+    }
+    run
+}
+
 #[test]
 fn empty_workload_ends_at_zero() {
-    let run = execute_fcfs(&workload(&[])).unwrap();
+    let run = execute(&workload(&[]));
     assert_eq!(
         run,
         CpuRun {
             events: vec![],
             intervals: vec![],
+            metrics: vec![],
             final_time: 0
         }
     );
@@ -41,7 +94,7 @@ fn empty_workload_ends_at_zero() {
 
 #[test]
 fn single_process_preserves_identifier_and_has_no_empty_intervals() {
-    let run = execute_fcfs(&workload(&[(" P α ", 0, 3)])).unwrap();
+    let run = execute(&workload(&[(" P α ", 0, 3)]));
     assert_eq!(
         serde_json::to_value(&run).unwrap(),
         json!({
@@ -51,7 +104,8 @@ fn single_process_preserves_identifier_and_has_no_empty_intervals() {
                 {"type":"completion", "processId":" P α ", "time":3}
             ],
             "intervals": [{"type":"execution", "processId":" P α ", "start":0, "end":3}],
-            "finalTime":3
+            "finalTime":3,
+            "metrics":[{"processId":" P α ", "completionTime":3, "turnaroundTime":3, "waitingTime":0, "responseTime":0}]
         })
     );
     round_trip(&run);
@@ -70,7 +124,7 @@ fn unsorted_arrivals_ties_nonpreemption_completion_boundary_and_idle_gaps() {
         ("F", 20, 1),
     ]);
     let original = input.clone();
-    let run = execute_fcfs(&input).unwrap();
+    let run = execute(&input);
     assert_eq!(
         serde_json::to_value(&run).unwrap(),
         json!({
@@ -104,11 +158,19 @@ fn unsorted_arrivals_ties_nonpreemption_completion_boundary_and_idle_gaps() {
                 {"type":"idle", "start":12, "end":20},
                 {"type":"execution", "processId":"F", "start":20, "end":21}
             ],
-            "finalTime":21
+            "finalTime":21,
+            "metrics":[
+                {"processId":"B", "completionTime":9, "turnaroundTime":6, "waitingTime":4, "responseTime":4},
+                {"processId":"D", "completionTime":11, "turnaroundTime":4, "waitingTime":3, "responseTime":3},
+                {"processId":"A", "completionTime":7, "turnaroundTime":5, "waitingTime":0, "responseTime":0},
+                {"processId":"C", "completionTime":10, "turnaroundTime":7, "waitingTime":6, "responseTime":6},
+                {"processId":"E", "completionTime":12, "turnaroundTime":5, "waitingTime":4, "responseTime":4},
+                {"processId":"F", "completionTime":21, "turnaroundTime":1, "waitingTime":0, "responseTime":0}
+            ]
         })
     );
     for _ in 0..10 {
-        assert_eq!(execute_fcfs(&input).unwrap(), run);
+        assert_eq!(execute(&input), run);
     }
     assert_eq!(input, original);
     round_trip(&run);
@@ -122,7 +184,7 @@ fn unsorted_arrivals_ties_nonpreemption_completion_boundary_and_idle_gaps() {
 
 #[test]
 fn simultaneous_initial_arrivals_all_precede_dispatch_in_input_order() {
-    let run = execute_fcfs(&workload(&[("Z", 0, 2), ("A", 0, 1)])).unwrap();
+    let run = execute(&workload(&[("Z", 0, 2), ("A", 0, 1)]));
     assert_eq!(
         &run.events[..3],
         &[
@@ -220,7 +282,7 @@ fn safe_integer_boundaries_and_huge_gaps_use_only_discrete_events() {
         vec![("A", 1, 1), ("B", MAX_SAFE_INTEGER - 1, 1)],
         vec![("A", 0, MAX_SAFE_INTEGER - 1), ("B", 0, 1)],
     ] {
-        let run = execute_fcfs(&workload(&processes)).unwrap();
+        let run = execute(&workload(&processes));
         assert_eq!(run.final_time, MAX_SAFE_INTEGER);
         assert_eq!(run.events.len(), processes.len() * 3);
         assert!(run.intervals.len() <= processes.len() * 2);
@@ -254,4 +316,75 @@ fn safe_integer_boundaries_and_huge_gaps_use_only_discrete_events() {
         );
         round_trip(&error);
     }
+}
+
+#[test]
+fn known_completion_and_latency_metrics() {
+    // Also verify that metrics follow input order when arrival order differs.
+    for processes in [
+        vec![("P1", 0, 5), ("P2", 1, 2), ("P3", 2, 1)],
+        vec![("P3", 2, 1), ("P1", 0, 5), ("P2", 1, 2)],
+    ] {
+        let run = execute(&workload(&processes));
+        let expected = [
+            ProcessMetrics {
+                process_id: "P1".into(),
+                completion_time: 5,
+                turnaround_time: 5,
+                waiting_time: 0,
+                response_time: 0,
+            },
+            ProcessMetrics {
+                process_id: "P2".into(),
+                completion_time: 7,
+                turnaround_time: 6,
+                waiting_time: 4,
+                response_time: 4,
+            },
+            ProcessMetrics {
+                process_id: "P3".into(),
+                completion_time: 8,
+                turnaround_time: 6,
+                waiting_time: 5,
+                response_time: 5,
+            },
+        ];
+        for (metrics, &(id, _, _)) in run.metrics.iter().zip(&processes) {
+            assert_eq!(
+                metrics,
+                expected
+                    .iter()
+                    .find(|metrics| metrics.process_id == id)
+                    .unwrap()
+            );
+        }
+        round_trip(&run);
+    }
+}
+
+#[test]
+fn initial_idle_time_is_excluded_from_process_latency() {
+    let run = execute(&workload(&[("late", 10, 3)]));
+    assert_eq!(
+        run.metrics,
+        vec![ProcessMetrics {
+            process_id: "late".into(),
+            completion_time: 13,
+            turnaround_time: 3,
+            waiting_time: 0,
+            response_time: 0,
+        }]
+    );
+    assert_eq!(
+        run.intervals,
+        vec![
+            CpuInterval::Idle { start: 0, end: 10 },
+            CpuInterval::Execution {
+                process_id: "late".into(),
+                start: 10,
+                end: 13
+            },
+        ]
+    );
+    round_trip(&run);
 }

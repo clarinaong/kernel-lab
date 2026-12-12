@@ -273,8 +273,26 @@ pub enum CpuInterval {
     Idle { start: u64, end: u64 },
 }
 
+/// Per-process metrics for CPU-only, zero-overhead FCFS, in integer simulated ticks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProcessMetrics {
+    /// Process identifier, preserved exactly as supplied.
+    pub process_id: String,
+    /// Timestamp when the process finishes its final CPU burst.
+    pub completion_time: u64,
+    /// Completion time minus arrival time.
+    pub turnaround_time: u64,
+    /// Turnaround time minus total CPU burst duration.
+    /// This formula applies to the current CPU-only workload, not future I/O workloads.
+    pub waiting_time: u64,
+    /// First dispatch time minus arrival time.
+    pub response_time: u64,
+}
+
 /// A completed run, with chronological events and contiguous CPU intervals from zero.
-/// An empty workload has no events or intervals and a final time of zero.
+/// An empty workload has no events, intervals, or metrics and a final time of zero.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -282,6 +300,8 @@ pub struct CpuRun {
     pub events: Vec<CpuEvent>,
     pub intervals: Vec<CpuInterval>,
     pub final_time: u64,
+    /// One metrics record per process, in original workload input order.
+    pub metrics: Vec<ProcessMetrics>,
 }
 
 /// Execution failures; validation always precedes execution support checks.
@@ -307,6 +327,8 @@ pub enum ExecutionError {
         start: u64,
         cpu_burst: u64,
     },
+    /// Internal timestamps are missing or inconsistent with the validated FCFS input.
+    InconsistentProcessState { process_id: String },
 }
 
 impl std::fmt::Display for ExecutionError {
@@ -320,11 +342,52 @@ impl std::fmt::Display for ExecutionError {
             Self::TimestampOverflow { .. } => {
                 f.write_str("Execution timestamp exceeds the JavaScript maximum safe integer.")
             }
+            Self::InconsistentProcessState { .. } => {
+                f.write_str("Process timestamps are missing or inconsistent with FCFS execution.")
+            }
         }
     }
 }
 
 impl std::error::Error for ExecutionError {}
+
+#[derive(Clone, Copy, Default)]
+struct ProcessTimestamps {
+    first_dispatch: Option<u64>,
+    completion: Option<u64>,
+}
+
+fn process_metrics(
+    process: &ProcessInput,
+    timestamps: ProcessTimestamps,
+) -> Result<ProcessMetrics, ExecutionError> {
+    let invalid = || ExecutionError::InconsistentProcessState {
+        process_id: process.id.clone(),
+    };
+    let first_dispatch = timestamps.first_dispatch.ok_or_else(invalid)?;
+    let completion_time = timestamps.completion.ok_or_else(invalid)?;
+    if completion_time > MAX_SAFE_INTEGER
+        || completion_time.checked_sub(first_dispatch) != Some(process.cpu_burst)
+    {
+        return Err(invalid());
+    }
+    let turnaround_time = completion_time
+        .checked_sub(process.arrival_time)
+        .ok_or_else(invalid)?;
+    let waiting_time = turnaround_time
+        .checked_sub(process.cpu_burst)
+        .ok_or_else(invalid)?;
+    let response_time = first_dispatch
+        .checked_sub(process.arrival_time)
+        .ok_or_else(invalid)?;
+    Ok(ProcessMetrics {
+        process_id: process.id.clone(),
+        completion_time,
+        turnaround_time,
+        waiting_time,
+        response_time,
+    })
+}
 
 /// Executes a validated single-core, non-preemptive FCFS workload with zero overhead.
 ///
@@ -337,6 +400,8 @@ impl std::error::Error for ExecutionError {}
 /// All input validation runs first, including future policy configuration checks.
 /// Other policies and nonzero overhead are then rejected explicitly. Timestamp
 /// addition is checked against both integer overflow and [`MAX_SAFE_INTEGER`].
+/// Metrics use dispatch and completion timestamps recorded during execution, without
+/// replaying events, and are returned in original workload input order.
 /// Sorting takes O(n log n) time, followed by O(n) event processing and storage;
 /// execution never iterates over simulated ticks or repeatedly scans all processes.
 pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
@@ -360,7 +425,9 @@ pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
         events: Vec::new(),
         intervals: Vec::new(),
         final_time: 0,
+        metrics: Vec::new(),
     };
+    let mut timestamps = vec![ProcessTimestamps::default(); workload.processes.len()];
     let mut arrivals = order.iter().peekable();
     for &index in &order {
         let process = &workload.processes[index];
@@ -391,6 +458,7 @@ pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
                 start,
                 cpu_burst: process.cpu_burst,
             })?;
+        timestamps[index].first_dispatch = Some(start);
         run.events.push(CpuEvent::Dispatch {
             process_id: process.id.clone(),
             time: start,
@@ -411,11 +479,89 @@ pub fn execute_fcfs(workload: &CpuWorkload) -> Result<CpuRun, ExecutionError> {
             });
             arrivals.next();
         }
+        timestamps[index].completion = Some(end);
         run.events.push(CpuEvent::Completion {
             process_id: process.id.clone(),
             time: end,
         });
         run.final_time = end;
     }
+    run.metrics = workload
+        .processes
+        .iter()
+        .zip(timestamps)
+        .map(|(process, timestamps)| process_metrics(process, timestamps))
+        .collect::<Result<_, _>>()?;
     Ok(run)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inconsistent_timestamps_return_a_structured_error() {
+        let process = ProcessInput {
+            id: " P ".into(),
+            arrival_time: 2,
+            cpu_burst: 3,
+        };
+        let expected = ExecutionError::InconsistentProcessState {
+            process_id: process.id.clone(),
+        };
+        for (first_dispatch, completion) in [
+            (None, None),
+            (None, Some(5)),
+            (Some(2), None),
+            (Some(1), Some(4)), // Dispatch before arrival.
+            (Some(5), Some(4)), // Completion before dispatch.
+            (Some(2), Some(4)), // Burst duration mismatch.
+            (Some(MAX_SAFE_INTEGER - 2), Some(MAX_SAFE_INTEGER + 1)),
+        ] {
+            assert_eq!(
+                process_metrics(
+                    &process,
+                    ProcessTimestamps {
+                        first_dispatch,
+                        completion
+                    }
+                ),
+                Err(expected.clone())
+            );
+        }
+        let encoded = serde_json::to_value(&expected).unwrap();
+        assert_eq!(
+            encoded,
+            serde_json::json!({"type":"inconsistentProcessState", "processId":" P "})
+        );
+        assert_eq!(
+            serde_json::from_value::<ExecutionError>(encoded).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn metrics_need_only_input_and_recorded_timestamps() {
+        let process = ProcessInput {
+            id: "P".into(),
+            arrival_time: 1,
+            cpu_burst: 2,
+        };
+        assert_eq!(
+            process_metrics(
+                &process,
+                ProcessTimestamps {
+                    first_dispatch: Some(5),
+                    completion: Some(7)
+                }
+            ),
+            Ok(ProcessMetrics {
+                process_id: "P".into(),
+                completion_time: 7,
+                turnaround_time: 6,
+                waiting_time: 4,
+                response_time: 4,
+            })
+        );
+    }
 }

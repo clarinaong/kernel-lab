@@ -31,6 +31,7 @@ fn declarations() -> String {
     append::<scheduling::ValidationError>(&mut output, &config);
     append::<scheduling::CpuEvent>(&mut output, &config);
     append::<scheduling::CpuInterval>(&mut output, &config);
+    append::<scheduling::ProcessMetrics>(&mut output, &config);
     append::<scheduling::CpuRun>(&mut output, &config);
     append::<scheduling::ExecutionError>(&mut output, &config);
     append::<memory::Algorithm>(&mut output, &config);
@@ -225,5 +226,16 @@ mod tests {
         assert!(output.contains("references: Array<number>"));
         assert!(output.contains("code: SchedulingValidationCode"));
         assert!(output.contains("code: MemoryValidationCode"));
+        assert!(output.contains("export type ProcessMetrics"));
+        assert!(output.contains("metrics: Array<ProcessMetrics>"));
+        for field in [
+            "completionTime",
+            "turnaroundTime",
+            "waitingTime",
+            "responseTime",
+        ] {
+            assert!(output.contains(&format!("{field}: number")));
+        }
+        assert!(output.contains("\"type\": \"inconsistentProcessState\""));
     }
 }

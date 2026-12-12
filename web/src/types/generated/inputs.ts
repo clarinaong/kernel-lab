@@ -95,17 +95,48 @@ export type CpuEvent = { "type": "arrival", processId: string, time: number, } |
 export type CpuInterval = { "type": "execution", processId: string, start: number, end: number, } | { "type": "idle", start: number, end: number, };
 
 /**
- * A completed run, with chronological events and contiguous CPU intervals from zero.
- * An empty workload has no events or intervals and a final time of zero.
+ * Per-process metrics for CPU-only, zero-overhead FCFS, in integer simulated ticks.
  */
 
-export type CpuRun = { events: Array<CpuEvent>, intervals: Array<CpuInterval>, finalTime: number, };
+export type ProcessMetrics = {
+/**
+ * Process identifier, preserved exactly as supplied.
+ */
+processId: string,
+/**
+ * Timestamp when the process finishes its final CPU burst.
+ */
+completionTime: number,
+/**
+ * Completion time minus arrival time.
+ */
+turnaroundTime: number,
+/**
+ * Turnaround time minus total CPU burst duration.
+ * This formula applies to the current CPU-only workload, not future I/O workloads.
+ */
+waitingTime: number,
+/**
+ * First dispatch time minus arrival time.
+ */
+responseTime: number, };
+
+/**
+ * A completed run, with chronological events and contiguous CPU intervals from zero.
+ * An empty workload has no events, intervals, or metrics and a final time of zero.
+ */
+
+export type CpuRun = { events: Array<CpuEvent>, intervals: Array<CpuInterval>, finalTime: number,
+/**
+ * One metrics record per process, in original workload input order.
+ */
+metrics: Array<ProcessMetrics>, };
 
 /**
  * Execution failures; validation always precedes execution support checks.
  */
 
-export type SchedulingExecutionError = { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, };
+export type SchedulingExecutionError = { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, } | { "type": "inconsistentProcessState", processId: string, };
 
 /**
  * Page replacement policy, serialized as an object such as `{"type":"fifo"}`.
