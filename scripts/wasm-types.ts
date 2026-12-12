@@ -1,10 +1,12 @@
 // Compile against wasm-bindgen output to check the public boundary declarations.
 import {
+  executeCpu,
   validateCpuInput,
   validateMemoryInput,
 } from '../web/src/generated/wasm/kernellab_wasm';
 import type {
   CpuWorkload,
+  CpuRunResult,
   MemoryWorkload,
   SchedulingValidationError,
   MemoryValidationError,
@@ -31,3 +33,6 @@ if (result.status === 'valid') {
   void message;
 }
 void memory;
+
+const execute: (input: unknown, options: unknown) => CpuRunResult = executeCpu;
+void execute;

@@ -251,7 +251,7 @@ export type CpuExecutionResult = { trace: CpuTrace | null, finalTime: number, me
  * Execution failures; validation always precedes execution support checks.
  */
 
-export type SchedulingExecutionError = { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedPriorityBoost", priorityBoostInterval: number, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, } | { "type": "contextSwitchOverflow", start: number, contextSwitchOverhead: number, } | { "type": "inconsistentProcessState", processId: string, } | { "type": "invalidAggregateState", } | { "type": "missingTrace", };
+export type SchedulingExecutionError = { "type": "executionLimitExceeded", } | { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedPriorityBoost", priorityBoostInterval: number, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, } | { "type": "contextSwitchOverflow", start: number, contextSwitchOverhead: number, } | { "type": "inconsistentProcessState", processId: string, } | { "type": "invalidAggregateState", } | { "type": "missingTrace", };
 
 /**
  * Algorithm-independent CPU generation settings. Semantic validation is explicit.
@@ -527,6 +527,12 @@ export type MemoryExecutionError = { "type": "invalidInput", errors: Array<Memor
  */
 
 export type ValidationResult<T, E> = { "status": "valid", input: T, } | { "status": "invalid", errors: Array<E>, } | { "status": "malformed", error: MalformedInput, };
+
+/**
+ * Expected engine failures are data; unexpected traps remain worker failures.
+ */
+
+export type CpuRunResult = { "status": "completed", result: CpuExecutionResult, } | { "status": "failed", error: SchedulingExecutionError, } | { "status": "malformed", error: MalformedInput, };
 
 /**
  * Deserialization failure; message is diagnostic text, not a stable error code.

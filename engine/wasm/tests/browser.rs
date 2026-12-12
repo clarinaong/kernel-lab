@@ -166,3 +166,83 @@ fn optional_fields_normalize_to_explicit_null_or_number() {
         3
     );
 }
+
+fn execute(input: &str, options: &str) -> Value {
+    shape(
+        kernellab_wasm::execute_cpu(
+            js_sys::eval(input).unwrap().unchecked_into(),
+            js_sys::eval(options).unwrap().unchecked_into(),
+        )
+        .into(),
+    )
+}
+
+#[wasm_bindgen_test]
+fn execution_modes_preserve_numbers_metrics_and_explicit_trace_omission() {
+    let input = "({processes:[{id:'p',arrivalTime:0,cpuBurst:3}],algorithm:{type:'fcfs'},contextSwitchOverhead:0})";
+    let trace = execute(input, "({outputMode:'trace'})");
+    let summary = execute(input, "({outputMode:'summary'})");
+    assert_eq!(trace["status"], "completed");
+    assert_eq!(summary["status"], "completed");
+    assert_eq!(trace["result"]["finalTime"], 3);
+    assert_eq!(
+        trace["result"]["trace"]["events"].as_array().unwrap().len(),
+        3
+    );
+    assert!(summary["result"].as_object().unwrap().contains_key("trace"));
+    assert_eq!(summary["result"]["trace"], Value::Null);
+    assert_eq!(trace["result"]["metrics"], summary["result"]["metrics"]);
+    assert_eq!(
+        trace["result"]["aggregates"],
+        summary["result"]["aggregates"]
+    );
+    assert_eq!(
+        trace["result"]["metrics"],
+        json!([{"processId":"p","completionTime":3,"turnaroundTime":3,"waitingTime":0,"responseTime":0}])
+    );
+}
+
+#[wasm_bindgen_test]
+fn execution_shape_validation_and_overflow_errors_are_data_in_both_modes() {
+    for mode in ["trace", "summary"] {
+        let options = format!("({{outputMode:'{mode}'}})");
+        malformed(execute("null", &options));
+        malformed(execute(
+            "({processes:[],algorithm:{type:'unknown'},contextSwitchOverhead:0})",
+            &options,
+        ));
+        malformed(execute(
+            "({processes:[],algorithm:{type:'fcfs'},contextSwitchOverhead:0})",
+            "({outputMode:'invalid'})",
+        ));
+        let invalid = execute(
+            "({processes:[{id:'p',arrivalTime:0,cpuBurst:0}],algorithm:{type:'fcfs'},contextSwitchOverhead:0})",
+            &options,
+        );
+        assert_eq!(
+            invalid,
+            json!({"status":"failed","error":{"type":"invalidInput","errors":[{"field":"/processes/0/cpuBurst","code":"MustBePositive"}]}})
+        );
+        assert_eq!(
+            execute(
+                "({processes:[{id:'p',arrivalTime:9007199254740991,cpuBurst:1}],algorithm:{type:'fcfs'},contextSwitchOverhead:0})",
+                &options
+            ),
+            json!({"status":"failed","error":{"type":"timestampOverflow","processId":"p","start":9007199254740991_u64,"cpuBurst":1}})
+        );
+    }
+}
+
+#[wasm_bindgen_test]
+fn execution_limits_apply_to_summary_and_trace() {
+    for mode in ["trace", "summary"] {
+        let result = execute(
+            "({processes:[{id:'p',arrivalTime:0,cpuBurst:9007199254740991}],algorithm:{type:'roundRobin',timeQuantum:1},contextSwitchOverhead:0})",
+            &format!("({{outputMode:'{mode}'}})"),
+        );
+        assert_eq!(
+            result,
+            json!({"status":"failed","error":{"type":"executionLimitExceeded"}})
+        );
+    }
+}

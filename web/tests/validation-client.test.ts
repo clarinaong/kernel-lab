@@ -234,3 +234,110 @@ describe('ValidationWorkerClient', () => {
     await rejection;
   });
 });
+
+test('correlates execution and validation, resolves engine errors and allows reuse', async () => {
+  const options = { outputMode: 'summary' } as const;
+  const execution = client.executeCpu(validCpu.input, options);
+  const validation = client.validateCpuInput(null);
+  const engineError = {
+    status: 'failed',
+    error: { type: 'executionLimitExceeded' },
+  } as const;
+  expect(worker.requests[0]).toMatchObject({
+    kind: 'executeCpu',
+    input: validCpu.input,
+    options,
+  });
+  worker.respond({
+    id: worker.requests[1].id,
+    kind: 'cpu',
+    status: 'success',
+    result: validCpu,
+  });
+  worker.respond({
+    id: worker.requests[0].id,
+    kind: 'executeCpu',
+    status: 'success',
+    result: engineError,
+  });
+  await expect(execution).resolves.toEqual(engineError);
+  await expect(validation).resolves.toEqual(validCpu);
+  const next = client.executeCpu(validCpu.input, options);
+  const malformed = {
+    status: 'malformed',
+    error: { message: 'bad input' },
+  } as const;
+  worker.respond({
+    id: worker.requests[2].id,
+    kind: 'executeCpu',
+    status: 'success',
+    result: malformed,
+  });
+  await expect(next).resolves.toEqual(malformed);
+});
+
+test.each(['initialization', 'execution'] as const)(
+  'rejects unexpected %s execution failures',
+  async (phase) => {
+    const promise = client.executeCpu(validCpu.input, { outputMode: 'trace' });
+    const rejection = expect(promise).rejects.toThrow(
+      `${phase} failed: broken`,
+    );
+    worker.respond({
+      id: worker.requests[0].id,
+      status: 'failure',
+      phase,
+      message: 'broken',
+    });
+    await rejection;
+  },
+);
+
+test('rejects pending and future execution after disposal', async () => {
+  const promise = client.executeCpu(validCpu.input, { outputMode: 'trace' });
+  const rejection = expect(promise).rejects.toThrow('disposed');
+  client.dispose();
+  await rejection;
+  await expect(
+    client.executeCpu(validCpu.input, { outputMode: 'summary' }),
+  ).rejects.toThrow('disposed');
+});
+
+test.each(['error', 'messageerror'])(
+  'rejects execution on worker %s and refuses future calls',
+  async (type) => {
+    const promise = client.executeCpu(validCpu.input, {
+      outputMode: 'summary',
+    });
+    const rejection = expect(promise).rejects.toThrow();
+    worker.dispatchEvent(
+      type === 'error'
+        ? new ErrorEvent('error', { message: 'crashed' })
+        : new MessageEvent('messageerror'),
+    );
+    await rejection;
+    await expect(
+      client.executeCpu(validCpu.input, { outputMode: 'trace' }),
+    ).rejects.toThrow();
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('rejects execution response kind mismatches and postMessage failures', async () => {
+  const promise = client.executeCpu(validCpu.input, { outputMode: 'summary' });
+  const rejection = expect(promise).rejects.toThrow('wrong response kind');
+  worker.respond({
+    id: worker.requests[0].id,
+    kind: 'cpu',
+    status: 'success',
+    result: validCpu,
+  });
+  await rejection;
+  worker.postMessage.mockImplementationOnce(() => {
+    throw new DOMException('Cannot clone', 'DataCloneError');
+  });
+  await expect(
+    client.executeCpu(validCpu.input, { outputMode: 'summary' }),
+  ).rejects.toThrow('Cannot clone');
+  expect(worker.terminate).not.toHaveBeenCalled();
+});

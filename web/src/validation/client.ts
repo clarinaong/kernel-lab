@@ -1,4 +1,9 @@
 import type {
+  CpuExecutionOptions,
+  CpuRunResult,
+  CpuWorkload,
+} from '../types/generated/inputs';
+import type {
   CpuValidationResult,
   MemoryValidationResult,
   ValidationRequest,
@@ -6,6 +11,7 @@ import type {
 } from './protocol';
 
 type Pending = (
+  | { kind: 'executeCpu'; resolve: (result: CpuRunResult) => void }
   | { kind: 'cpu'; resolve: (result: CpuValidationResult) => void }
   | { kind: 'memory'; resolve: (result: MemoryValidationResult) => void }
 ) & { reject: (error: Error) => void };
@@ -40,17 +46,39 @@ export class ValidationWorkerClient {
     });
   }
 
+  executeCpu(
+    input: CpuWorkload,
+    options: CpuExecutionOptions,
+  ): Promise<CpuRunResult> {
+    return new Promise((resolve, reject) => {
+      this.send({ kind: 'executeCpu', resolve, reject }, input, options);
+    });
+  }
+
   dispose(): void {
     this.stop(new Error('Validation worker has been disposed.'));
   }
 
-  private send(pending: Pending, input: unknown): void {
+  private send(
+    pending: Pending,
+    input: unknown,
+    options?: CpuExecutionOptions,
+  ): void {
     if (this.stopped) {
       pending.reject(this.stopped);
       return;
     }
     const id = crypto.randomUUID();
-    const request: ValidationRequest = { id, kind: pending.kind, input };
+    let request: ValidationRequest;
+    if (pending.kind === 'executeCpu') {
+      if (!options) {
+        pending.reject(new Error('CPU execution options are required.'));
+        return;
+      }
+      request = { id, kind: pending.kind, input, options };
+    } else {
+      request = { id, kind: pending.kind, input };
+    }
     this.pending.set(id, pending);
     try {
       this.worker.postMessage(request);
@@ -71,6 +99,11 @@ export class ValidationWorkerClient {
           `Validation worker ${response.phase} failed: ${response.message}`,
         ),
       );
+    } else if (
+      pending.kind === 'executeCpu' &&
+      response.kind === 'executeCpu'
+    ) {
+      pending.resolve(response.result);
     } else if (pending.kind === 'cpu' && response.kind === 'cpu') {
       pending.resolve(response.result);
     } else if (pending.kind === 'memory' && response.kind === 'memory') {

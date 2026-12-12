@@ -1,4 +1,4 @@
-//! JavaScript boundary for core input validation; no browser APIs are required.
+//! JavaScript boundary for validation and bounded CPU execution.
 
 #![forbid(unsafe_code)]
 
@@ -25,11 +25,13 @@ pub struct MalformedInput {
 
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &str = r#"
-import type { ValidationResult, CpuWorkload, MemoryWorkload, SchedulingValidationError, MemoryValidationError } from "../../types/generated/inputs";
+import type { ValidationResult, CpuWorkload, MemoryWorkload, SchedulingValidationError, MemoryValidationError, CpuRunResult } from "../../types/generated/inputs";
 "#;
 
 #[wasm_bindgen]
 extern "C" {
+    #[wasm_bindgen(typescript_type = "CpuRunResult")]
+    pub type CpuExecutionBoundaryResult;
     #[wasm_bindgen(typescript_type = "unknown")]
     pub type UnknownInput;
     #[wasm_bindgen(typescript_type = "ValidationResult<CpuWorkload, SchedulingValidationError>")]
@@ -38,16 +40,20 @@ extern "C" {
     pub type MemoryValidationResult;
 }
 
+fn decode<T: DeserializeOwned>(input: JsValue) -> Result<T, String> {
+    // Direct struct deserialization in serde-wasm-bindgen only visits known
+    // fields. Preserve every key so the core's deny_unknown_fields also applies
+    // to workloads and processes, not only internally tagged algorithms.
+    serde_wasm_bindgen::from_value::<serde_value::Value>(input)
+        .map_err(|error| error.to_string())
+        .and_then(|value| T::deserialize(value).map_err(|error| error.to_string()))
+}
+
 fn validate<T: DeserializeOwned + Serialize, E: Serialize>(
     input: JsValue,
     validate: impl FnOnce(&T) -> Result<(), Vec<E>>,
 ) -> JsValue {
-    // Direct struct deserialization in serde-wasm-bindgen only visits known
-    // fields. Preserve every key so the core's deny_unknown_fields also applies
-    // to workloads and processes, not only internally tagged algorithms.
-    let decoded = serde_wasm_bindgen::from_value::<serde_value::Value>(input)
-        .map_err(|error| error.to_string())
-        .and_then(|value| T::deserialize(value).map_err(|error| error.to_string()));
+    let decoded = decode(input);
     let result = match decoded {
         Ok(input) => match validate(&input) {
             Ok(()) => ValidationResult::Valid { input },
@@ -74,4 +80,52 @@ pub fn validate_cpu_input(input: UnknownInput) -> CpuValidationResult {
 #[wasm_bindgen(js_name = validateMemoryInput)]
 pub fn validate_memory_input(input: UnknownInput) -> MemoryValidationResult {
     validate(input.into(), memory::MemoryWorkload::validate).unchecked_into()
+}
+
+/// Expected engine failures are data; unexpected traps remain worker failures.
+#[derive(Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum CpuRunResult {
+    Completed {
+        result: Box<scheduling::CpuExecutionResult>,
+    },
+    Failed {
+        error: scheduling::ExecutionError,
+    },
+    Malformed {
+        error: MalformedInput,
+    },
+}
+
+// Browser resource caps, independent of policy semantics or simulated duration.
+// Both modes consume steps; trace mode additionally caps retained events + intervals.
+const BROWSER_LIMITS: scheduling::CpuExecutionLimits = scheduling::CpuExecutionLimits {
+    scheduling_steps: 100_000,
+    trace_records: 100_000,
+};
+
+/// Run the Rust scheduler with fixed browser limits and serialize one completed result.
+#[wasm_bindgen(js_name = executeCpu)]
+pub fn execute_cpu(input: UnknownInput, options: UnknownInput) -> CpuExecutionBoundaryResult {
+    let decoded = decode::<scheduling::CpuWorkload>(input.into()).and_then(|workload| {
+        decode::<scheduling::CpuExecutionOptions>(options.into()).map(|options| (workload, options))
+    });
+    let result = match decoded {
+        Ok((workload, options)) => {
+            match scheduling::execute_cpu_with_limits(&workload, options, BROWSER_LIMITS) {
+                Ok(result) => CpuRunResult::Completed {
+                    result: Box::new(result),
+                },
+                Err(error) => CpuRunResult::Failed { error },
+            }
+        }
+        Err(message) => CpuRunResult::Malformed {
+            error: MalformedInput { message },
+        },
+    };
+    result
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .expect("CPU result contains only serializable data")
+        .unchecked_into()
 }

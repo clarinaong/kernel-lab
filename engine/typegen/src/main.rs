@@ -76,6 +76,7 @@ fn declarations() -> String {
         &mut output,
         &config,
     );
+    append::<kernellab_wasm::CpuRunResult>(&mut output, &config);
     append::<kernellab_wasm::MalformedInput>(&mut output, &config);
     output
         .lines()

@@ -1,5 +1,7 @@
 import type {
   CpuWorkload,
+  CpuExecutionOptions,
+  CpuRunResult,
   MemoryWorkload,
   SchedulingValidationError,
   MemoryValidationError,
@@ -16,13 +18,21 @@ export type MemoryValidationResult = ValidationResult<
 >;
 
 // Inputs are unknown so malformed values can reach Rust's input boundary too.
-export type ValidationRequest = {
-  id: string;
-  kind: 'cpu' | 'memory';
-  input: unknown;
-};
+export type ValidationRequest =
+  | {
+      id: string;
+      kind: 'executeCpu';
+      input: unknown;
+      options: CpuExecutionOptions;
+    }
+  | {
+      id: string;
+      kind: 'cpu' | 'memory';
+      input: unknown;
+    };
 
 export type ValidationResponse =
+  | { id: string; status: 'success'; kind: 'executeCpu'; result: CpuRunResult }
   | { id: string; status: 'success'; kind: 'cpu'; result: CpuValidationResult }
   | {
       id: string;

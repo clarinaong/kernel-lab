@@ -466,9 +466,19 @@ pub struct CpuExecutionResult {
     pub aggregates: AggregateMetrics,
 }
 
+/// Resource limits independent of scheduling policy and simulated time.
+/// Steps count dispatch loops, running boundaries, arrival admissions, and boost
+/// queue visits/resets (also in summary mode). Records count events plus intervals.
+#[derive(Debug, Clone, Copy)]
+pub struct CpuExecutionLimits {
+    pub scheduling_steps: u64,
+    pub trace_records: usize,
+}
+
 // Build history only inside the collection gate, including identifier clones.
 struct TraceCollector {
     history: Option<CpuTrace>,
+    limits: Option<CpuExecutionLimits>,
     #[cfg(test)]
     collections: usize,
 }
@@ -476,6 +486,7 @@ struct TraceCollector {
 impl TraceCollector {
     fn new(mode: CpuOutputMode) -> Self {
         Self {
+            limits: None,
             history: match mode {
                 CpuOutputMode::Trace => Some(CpuTrace::default()),
                 CpuOutputMode::Summary => None,
@@ -485,14 +496,33 @@ impl TraceCollector {
         }
     }
 
-    fn collect(&mut self, build: impl FnOnce(&mut CpuTrace)) {
+    fn step(&mut self) -> Result<(), ExecutionError> {
+        if let Some(limits) = &mut self.limits {
+            limits.scheduling_steps = limits
+                .scheduling_steps
+                .checked_sub(1)
+                .ok_or(ExecutionError::ExecutionLimitExceeded {})?;
+        }
+        Ok(())
+    }
+
+    fn collect(&mut self, build: impl FnOnce(&mut CpuTrace)) -> Result<(), ExecutionError> {
         if let Some(history) = &mut self.history {
             #[cfg(test)]
             {
                 self.collections += 1;
             }
+            let before = history.events.len() + history.intervals.len();
             build(history);
+            if let Some(limits) = &mut self.limits {
+                let added = history.events.len() + history.intervals.len() - before;
+                limits.trace_records = limits
+                    .trace_records
+                    .checked_sub(added)
+                    .ok_or(ExecutionError::ExecutionLimitExceeded {})?;
+            }
         }
+        Ok(())
     }
 }
 
@@ -507,6 +537,8 @@ impl TraceCollector {
     deny_unknown_fields
 )]
 pub enum ExecutionError {
+    /// Resource budget exhausted; no partial simulation is returned.
+    ExecutionLimitExceeded {},
     /// The workload failed the existing semantic validation rules.
     InvalidInput { errors: Vec<ValidationError> },
     /// The selected algorithm is unsupported by the execution entry point.
@@ -537,6 +569,9 @@ pub enum ExecutionError {
 impl std::fmt::Display for ExecutionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::ExecutionLimitExceeded {} => {
+                f.write_str("CPU execution resource limit exceeded.")
+            }
             Self::MissingTrace {} => f.write_str("Trace-mode execution returned no history."),
             Self::InvalidInput { .. } => f.write_str("Invalid CPU workload."),
             Self::UnsupportedAlgorithm { .. } => {
@@ -934,7 +969,8 @@ impl ReadyQueue {
         workload: &CpuWorkload,
         trace: &mut TraceCollector,
         time: u64,
-    ) {
+    ) -> Result<(), ExecutionError> {
+        trace.step()?;
         if let (
             Self::Mlfq {
                 queues,
@@ -946,6 +982,7 @@ impl ReadyQueue {
         {
             let mut boosted = VecDeque::new();
             for queue in queues.iter_mut() {
+                trace.step()?;
                 boosted.append(queue);
             }
             if let Some(index) = running {
@@ -953,6 +990,7 @@ impl ReadyQueue {
             }
             let remaining_budget = time_quantums[0];
             for &index in &boosted {
+                trace.step()?;
                 levels[index] = 0;
                 budgets[index] = remaining_budget;
             }
@@ -965,9 +1003,10 @@ impl ReadyQueue {
                         .collect(),
                     remaining_budget,
                 })
-            });
+            })?;
             queues[0] = boosted;
         }
+        Ok(())
     }
 }
 
@@ -980,7 +1019,7 @@ fn admit_arrivals(
     policy: SelectionPolicy<'_>,
     trace: &mut TraceCollector,
     cutoff: Bound<u64>,
-) {
+) -> Result<(), ExecutionError> {
     while let Some(&&next) = arrivals.peek() {
         let arriving = &workload.processes[next];
         let arrived = match cutoff {
@@ -991,15 +1030,17 @@ fn admit_arrivals(
         if !arrived {
             break;
         }
+        trace.step()?;
         trace.collect(|history| {
             history.events.push(CpuEvent::Arrival {
                 process_id: arriving.id.clone(),
                 time: arriving.arrival_time,
             })
-        });
+        })?;
         ready.push(policy, arriving, next, remaining[next]);
         arrivals.next();
     }
+    Ok(())
 }
 
 /// Executes a validated single-core, non-preemptive FCFS workload with configured overhead.
@@ -1125,6 +1166,18 @@ pub fn execute_cpu(
     )
 }
 
+/// Execute with explicit resource budgets; exhaustion returns no partial result.
+/// Existing native entry points remain unlimited for compatibility.
+pub fn execute_cpu_with_limits(
+    workload: &CpuWorkload,
+    options: CpuExecutionOptions,
+    limits: CpuExecutionLimits,
+) -> Result<CpuExecutionResult, ExecutionError> {
+    let mut trace = TraceCollector::new(options.output_mode);
+    trace.limits = Some(limits);
+    execute_cpu_internal(workload, &mut trace, false)
+}
+
 fn execute_cpu_internal(
     workload: &CpuWorkload,
     trace: &mut TraceCollector,
@@ -1182,6 +1235,7 @@ fn execute_cpu_internal(
     let mut context_switch_time = 0_u64;
     let mut context_switch_count = 0_u64;
     while !ready.is_empty() || arrivals.peek().is_some() {
+        trace.step()?;
         if ready.is_empty()
             && let Some(&&next) = arrivals.peek()
         {
@@ -1192,7 +1246,7 @@ fn execute_cpu_internal(
                         start: run.final_time,
                         end: next_arrival,
                     })
-                });
+                })?;
                 run.final_time = next_arrival;
                 boosts.skip_idle_to(next_arrival);
                 previous = None;
@@ -1206,9 +1260,9 @@ fn execute_cpu_internal(
             policy,
             trace,
             Bound::Included(run.final_time),
-        );
+        )?;
         if boosts.due(run.final_time) {
-            ready.boost(policy, None, workload, trace, run.final_time);
+            ready.boost(policy, None, workload, trace, run.final_time)?;
             boosts.advance();
         }
         if let Some(outgoing) = previous
@@ -1237,7 +1291,7 @@ fn execute_cpu_internal(
                         from_process_id: workload.processes[outgoing].id.clone(),
                         time: start,
                     })
-                });
+                })?;
                 while let Some(time) = boosts.next.filter(|&time| time < end) {
                     admit_arrivals(
                         workload,
@@ -1247,8 +1301,8 @@ fn execute_cpu_internal(
                         policy,
                         trace,
                         Bound::Included(time),
-                    );
-                    ready.boost(policy, None, workload, trace, time);
+                    )?;
+                    ready.boost(policy, None, workload, trace, time)?;
                     boosts.advance();
                 }
                 admit_arrivals(
@@ -1259,7 +1313,7 @@ fn execute_cpu_internal(
                     policy,
                     trace,
                     Bound::Excluded(end),
-                );
+                )?;
                 run.final_time = end;
                 trace.collect(|history| {
                     history
@@ -1268,7 +1322,7 @@ fn execute_cpu_internal(
                     history
                         .events
                         .push(CpuEvent::ContextSwitchEnd { time: end });
-                });
+                })?;
                 admit_arrivals(
                     workload,
                     &mut arrivals,
@@ -1277,9 +1331,9 @@ fn execute_cpu_internal(
                     policy,
                     trace,
                     Bound::Included(end),
-                );
+                )?;
                 if boosts.due(end) {
-                    ready.boost(policy, None, workload, trace, end);
+                    ready.boost(policy, None, workload, trace, end)?;
                     boosts.advance();
                 }
             }
@@ -1307,7 +1361,7 @@ fn execute_cpu_internal(
                 process_id: process.id.clone(),
                 time: segment_start,
             })
-        });
+        })?;
         if let Some((queue_level, remaining_budget)) = ready.queue_state(index) {
             trace.collect(|history| {
                 history.events.push(CpuEvent::QueueDispatch {
@@ -1316,9 +1370,10 @@ fn execute_cpu_internal(
                     queue_level,
                     remaining_budget,
                 })
-            });
+            })?;
         }
         loop {
+            trace.step()?;
             let start = run.final_time;
             let next_time = arrivals.peek().map_or(slice_end, |&&next| {
                 workload.processes[next].arrival_time.min(slice_end)
@@ -1347,7 +1402,7 @@ fn execute_cpu_internal(
                         process_id: process.id.clone(),
                         time: next_time,
                     });
-                });
+                })?;
                 break;
             }
             // Admit the entire batch before preemption or Round Robin requeueing.
@@ -1359,7 +1414,7 @@ fn execute_cpu_internal(
                 policy,
                 trace,
                 Bound::Included(next_time),
-            );
+            )?;
             if next_time == slice_end {
                 trace.collect(|history| {
                     history.intervals.push(CpuInterval::Execution {
@@ -1372,7 +1427,7 @@ fn execute_cpu_internal(
                         time: next_time,
                         remaining_time: remaining[index],
                     });
-                });
+                })?;
                 if let Some((from_queue, to_queue, remaining_budget)) =
                     ready.renew_budget(policy, index)
                     && from_queue != to_queue
@@ -1385,7 +1440,7 @@ fn execute_cpu_internal(
                             to_queue,
                             remaining_budget,
                         })
-                    });
+                    })?;
                 }
                 ready.push(policy, process, index, remaining[index]);
                 break;
@@ -1397,8 +1452,8 @@ fn execute_cpu_internal(
                         start: segment_start,
                         end: next_time,
                     })
-                });
-                ready.boost(policy, Some(index), workload, trace, next_time);
+                })?;
+                ready.boost(policy, Some(index), workload, trace, next_time)?;
                 boosts.advance();
                 if ready.peek() != Some(index)
                     && let Some((queue_level, remaining_budget)) = ready.queue_state(index)
@@ -1411,7 +1466,7 @@ fn execute_cpu_internal(
                             queue_level,
                             remaining_budget,
                         })
-                    });
+                    })?;
                 }
                 break;
             }
@@ -1437,7 +1492,7 @@ fn execute_cpu_internal(
                             remaining_time: remaining[index],
                         });
                     }
-                });
+                })?;
                 ready.push_preempted(policy, process, index, remaining[index]);
                 break;
             }
@@ -1536,7 +1591,9 @@ mod tests {
                 assert!(summary_collector.history.is_none());
                 assert!(summary.trace.is_none());
                 // A lazy builder would panic if the disabled collection gate invoked it.
-                summary_collector.collect(|_| panic!("Summary execution must not build history."));
+                summary_collector
+                    .collect(|_| panic!("Summary execution must not build history."))
+                    .unwrap();
 
                 let mut trace_collector = TraceCollector::new(CpuOutputMode::Trace);
                 let trace = execute_cpu_internal(&workload, &mut trace_collector, false).unwrap();
