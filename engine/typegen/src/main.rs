@@ -247,6 +247,14 @@ mod tests {
         assert!(output.contains("fromProcessId: string"));
         assert!(output.contains("contextSwitchTime: number"));
         assert!(output.contains("contextSwitchCount: number"));
+        for tag in ["queueDispatch", "queueLevelChange", "priorityPreemption"] {
+            assert!(output.contains(&format!("\"type\": \"{tag}\"")));
+        }
+        assert!(output.contains("queueLevel: number"));
+        assert!(output.contains("remainingBudget: number"));
+        assert!(output.contains("fromQueue: number"));
+        assert!(output.contains("toQueue: number"));
+        assert!(output.contains("\"type\": \"unsupportedPriorityBoost\""));
         assert!(output.contains("aggregates: AggregateMetrics"));
         assert!(output.contains("mean: number | null"));
         assert!(output.contains("p50: number | null"));

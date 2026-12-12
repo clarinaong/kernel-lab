@@ -1,4 +1,4 @@
-//! CPU workload inputs and deterministic FCFS/SJF/SRTF/Round Robin execution, serialized with camelCase fields and a `type`-tagged policy.
+//! CPU workload inputs and deterministic FCFS/SJF/SRTF/Round Robin/MLFQ execution, serialized with camelCase fields and a `type`-tagged policy.
 //!
 //! Deserialization rejects unknown fields and policies, but does not perform semantic
 //! validation. Call [`CpuWorkload::validate`] before using a workload. All times are
@@ -54,7 +54,7 @@ pub enum Algorithm {
         /// Positive ticks per quantum, at most [`MAX_SAFE_INTEGER`].
         time_quantum: u64,
     },
-    /// Multilevel feedback queue configuration, without execution semantics.
+    /// Multilevel feedback queue configuration; execution currently requires boosts disabled.
     Mlfq {
         /// Nonempty positive tick quantums, ordered highest to lowest priority.
         /// Each must be at most [`MAX_SAFE_INTEGER`].
@@ -245,6 +245,8 @@ impl CpuWorkload {
 /// quantum expiration and requeueing, then dispatch. Completion never emits expiration.
 /// Positive switching follows completion/expiration/preemption. Switch-end precedes
 /// arrivals at that exact timestamp, then dispatch; earlier arrivals keep their times.
+/// MLFQ emits queue-dispatch metadata after dispatch, and queue-level changes after
+/// quantum expiration. Higher-priority arrivals precede priority-preemption events.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(
@@ -266,11 +268,35 @@ pub enum CpuEvent {
         time: u64,
         remaining_time: u64,
     },
-    /// An unfinished Round Robin process exhausts its slice and joins the queue's back.
+    /// An unfinished process exhausts its Round Robin slice or MLFQ level budget.
     QuantumExpiration {
         process_id: String,
         time: u64,
         remaining_time: u64,
+    },
+    /// MLFQ dispatch metadata, including the unused level budget before execution starts.
+    QueueDispatch {
+        process_id: String,
+        time: u64,
+        queue_level: u64,
+        remaining_budget: u64,
+    },
+    /// MLFQ demotion after expiration; the new queue's full budget is recorded.
+    QueueLevelChange {
+        process_id: String,
+        time: u64,
+        from_queue: u64,
+        to_queue: u64,
+        remaining_budget: u64,
+    },
+    /// A higher-priority MLFQ arrival suspends execution; unused budget is preserved.
+    /// Distinct from SRTF's existing `preemption` event.
+    PriorityPreemption {
+        process_id: String,
+        time: u64,
+        remaining_time: u64,
+        queue_level: u64,
+        remaining_budget: u64,
     },
     /// Positive overhead starts after this outgoing process; the incoming job is not reserved.
     ContextSwitchStart { from_process_id: String, time: u64 },
@@ -468,6 +494,8 @@ pub enum ExecutionError {
     InvalidInput { errors: Vec<ValidationError> },
     /// The selected algorithm is unsupported by the execution entry point.
     UnsupportedAlgorithm { algorithm: Algorithm },
+    /// Priority-boost configuration remains valid input but is not executable yet.
+    UnsupportedPriorityBoost { priority_boost_interval: u64 },
     /// Retained for serialization compatibility; implemented policies now support overhead.
     UnsupportedContextSwitchOverhead { context_switch_overhead: u64 },
     /// Completing this burst would exceed the JavaScript safe-integer timestamp limit.
@@ -496,6 +524,9 @@ impl std::fmt::Display for ExecutionError {
             Self::InvalidInput { .. } => f.write_str("Invalid CPU workload."),
             Self::UnsupportedAlgorithm { .. } => {
                 f.write_str("The selected algorithm is unsupported by this execution entry point.")
+            }
+            Self::UnsupportedPriorityBoost { .. } => {
+                f.write_str("MLFQ priority boosts are not supported yet.")
             }
             Self::UnsupportedContextSwitchOverhead { .. } => {
                 f.write_str("Context-switch overhead must be zero.")
@@ -654,14 +685,15 @@ fn aggregate_metrics(
 
 // Policy controls ready-queue keys and preemption; execution bookkeeping stays shared.
 #[derive(Clone, Copy)]
-enum SelectionPolicy {
+enum SelectionPolicy<'a> {
     Fcfs,
     Sjf,
     Srtf,
     RoundRobin { time_quantum: u64 },
+    Mlfq { time_quantums: &'a [u64] },
 }
 
-impl SelectionPolicy {
+impl SelectionPolicy<'_> {
     fn ready_key(
         self,
         process: &ProcessInput,
@@ -669,18 +701,21 @@ impl SelectionPolicy {
         remaining_time: u64,
     ) -> Reverse<(u64, u64, usize)> {
         let priority = match self {
-            Self::Fcfs | Self::RoundRobin { .. } => 0,
+            Self::Fcfs | Self::RoundRobin { .. } | Self::Mlfq { .. } => 0,
             Self::Sjf => process.cpu_burst,
             Self::Srtf => remaining_time,
         };
         Reverse((priority, process.arrival_time, index))
     }
 
-    fn should_preempt(self, remaining_time: u64, ready: &ReadyQueue) -> bool {
-        matches!(self, Self::Srtf)
-            && ready
+    fn should_preempt(self, index: usize, remaining_time: u64, ready: &ReadyQueue) -> bool {
+        match self {
+            Self::Srtf => ready
                 .shortest_remaining()
-                .is_some_and(|shortest| shortest < remaining_time)
+                .is_some_and(|shortest| shortest < remaining_time),
+            Self::Mlfq { .. } => ready.has_higher_priority(index),
+            _ => false,
+        }
     }
 
     fn slice_duration(self, remaining_time: u64) -> u64 {
@@ -691,23 +726,33 @@ impl SelectionPolicy {
     }
 }
 
-// Round Robin uses FIFO insertion order; the other policies retain their priority keys.
+// Round Robin uses one FIFO, MLFQ uses per-level FIFOs, and other policies use priority keys.
 enum ReadyQueue {
     Priority(BinaryHeap<Reverse<(u64, u64, usize)>>),
     Fifo(VecDeque<usize>),
+    Mlfq {
+        queues: Vec<VecDeque<usize>>,
+        levels: Vec<usize>,
+        budgets: Vec<u64>,
+    },
 }
 
 impl ReadyQueue {
-    fn new(policy: SelectionPolicy) -> Self {
+    fn new(policy: SelectionPolicy<'_>, process_count: usize) -> Self {
         match policy {
             SelectionPolicy::RoundRobin { .. } => Self::Fifo(VecDeque::new()),
+            SelectionPolicy::Mlfq { time_quantums } => Self::Mlfq {
+                queues: vec![VecDeque::new(); time_quantums.len()],
+                levels: vec![0; process_count],
+                budgets: vec![time_quantums[0]; process_count],
+            },
             _ => Self::Priority(BinaryHeap::new()),
         }
     }
 
     fn push(
         &mut self,
-        policy: SelectionPolicy,
+        policy: SelectionPolicy<'_>,
         process: &ProcessInput,
         index: usize,
         remaining_time: u64,
@@ -715,6 +760,7 @@ impl ReadyQueue {
         match self {
             Self::Priority(queue) => queue.push(policy.ready_key(process, index, remaining_time)),
             Self::Fifo(queue) => queue.push_back(index),
+            Self::Mlfq { queues, levels, .. } => queues[levels[index]].push_back(index),
         }
     }
 
@@ -722,6 +768,7 @@ impl ReadyQueue {
         match self {
             Self::Priority(queue) => queue.peek().map(|Reverse((_, _, index))| *index),
             Self::Fifo(queue) => queue.front().copied(),
+            Self::Mlfq { queues, .. } => queues.iter().find_map(|queue| queue.front().copied()),
         }
     }
 
@@ -729,6 +776,7 @@ impl ReadyQueue {
         match self {
             Self::Priority(queue) => queue.pop().map(|Reverse((_, _, index))| index),
             Self::Fifo(queue) => queue.pop_front(),
+            Self::Mlfq { queues, .. } => queues.iter_mut().find_map(VecDeque::pop_front),
         }
     }
 
@@ -736,13 +784,90 @@ impl ReadyQueue {
         match self {
             Self::Priority(queue) => queue.is_empty(),
             Self::Fifo(queue) => queue.is_empty(),
+            Self::Mlfq { queues, .. } => queues.iter().all(VecDeque::is_empty),
         }
     }
 
     fn shortest_remaining(&self) -> Option<u64> {
         match self {
             Self::Priority(queue) => queue.peek().map(|Reverse((shortest, _, _))| *shortest),
-            Self::Fifo(_) => None,
+            Self::Fifo(_) | Self::Mlfq { .. } => None,
+        }
+    }
+
+    fn queue_state(&self, index: usize) -> Option<(u64, u64)> {
+        match self {
+            Self::Mlfq {
+                levels, budgets, ..
+            } => Some((levels[index] as u64, budgets[index])),
+            _ => None,
+        }
+    }
+
+    fn has_higher_priority(&self, index: usize) -> bool {
+        match self {
+            Self::Mlfq { queues, levels, .. } => queues[..levels[index]]
+                .iter()
+                .any(|queue| !queue.is_empty()),
+            _ => false,
+        }
+    }
+
+    fn slice_duration(
+        &self,
+        policy: SelectionPolicy<'_>,
+        index: usize,
+        remaining_time: u64,
+    ) -> u64 {
+        match self {
+            Self::Mlfq { budgets, .. } => budgets[index].min(remaining_time),
+            _ => policy.slice_duration(remaining_time),
+        }
+    }
+
+    fn consume_budget(&mut self, index: usize, elapsed: u64) -> Option<()> {
+        if let Self::Mlfq { budgets, .. } = self {
+            budgets[index] = budgets[index].checked_sub(elapsed)?;
+        }
+        Some(())
+    }
+
+    fn renew_budget(
+        &mut self,
+        policy: SelectionPolicy<'_>,
+        index: usize,
+    ) -> Option<(u64, u64, u64)> {
+        if let (
+            Self::Mlfq {
+                levels, budgets, ..
+            },
+            SelectionPolicy::Mlfq { time_quantums },
+        ) = (self, policy)
+        {
+            let from = levels[index];
+            let to = from
+                .checked_add(1)
+                .filter(|&level| level < time_quantums.len())
+                .unwrap_or(from);
+            levels[index] = to;
+            budgets[index] = time_quantums[to];
+            Some((from as u64, to as u64, budgets[index]))
+        } else {
+            None
+        }
+    }
+
+    fn push_preempted(
+        &mut self,
+        policy: SelectionPolicy<'_>,
+        process: &ProcessInput,
+        index: usize,
+        remaining_time: u64,
+    ) {
+        if let Self::Mlfq { queues, levels, .. } = self {
+            queues[levels[index]].push_front(index);
+        } else {
+            self.push(policy, process, index, remaining_time);
         }
     }
 }
@@ -753,7 +878,7 @@ fn admit_arrivals(
     arrivals: &mut Peekable<Iter<'_, usize>>,
     remaining: &[u64],
     ready: &mut ReadyQueue,
-    policy: SelectionPolicy,
+    policy: SelectionPolicy<'_>,
     trace: &mut TraceCollector,
     cutoff: Bound<u64>,
 ) {
@@ -830,7 +955,7 @@ pub fn execute_fcfs_with_options(
     )
 }
 
-/// Executes single-core FCFS, SJF, SRTF, or Round Robin with configured context-switch overhead.
+/// Executes single-core FCFS, SJF, SRTF, Round Robin, or MLFQ with configured overhead.
 ///
 /// SJF chooses the shortest burst among arrived, unfinished processes whenever the CPU
 /// becomes available. Equal bursts are ordered by arrival time, then original input
@@ -869,7 +994,17 @@ pub fn execute_fcfs_with_options(
 /// outgoing job before switching. Round Robin's quantum starts at actual dispatch.
 /// Waiting and response include overhead after arrival. Duration equals useful busy
 /// time plus idle time plus switch time; utilization and throughput use that duration.
-/// MLFQ remains unsupported.
+/// MLFQ requires boosts disabled. New arrivals enter the back of queue zero (highest
+/// priority); dispatch selects the front of the highest nonempty FIFO queue. Each
+/// level has a CPU-time budget. Exhaustion admits same-time arrivals first, emits
+/// quantum expiration, then demotes to the next queue with a fresh budget. At the
+/// lowest level it rotates to the back and renews that level's budget. Completion
+/// takes precedence. Lone processes still exhaust budgets and demote; one queue
+/// behaves like Round Robin. Same-priority arrivals do not preempt. Higher-priority
+/// arrivals emit a distinct priority-preemption event and return the outgoing process
+/// to the front of its current queue, retaining unused budget across resumption and
+/// switching. Queue-dispatch metadata records level and budget at actual dispatch.
+/// Configured priority boosts are validated but explicitly unsupported for execution.
 pub fn execute_cpu(
     workload: &CpuWorkload,
     options: CpuExecutionOptions,
@@ -896,6 +1031,24 @@ fn execute_cpu_internal(
         (Algorithm::RoundRobin { time_quantum }, false) => SelectionPolicy::RoundRobin {
             time_quantum: *time_quantum,
         },
+        (
+            Algorithm::Mlfq {
+                time_quantums,
+                priority_boost_interval,
+            },
+            false,
+        ) => {
+            if let Some(interval) = priority_boost_interval {
+                return Err(ExecutionError::UnsupportedPriorityBoost {
+                    priority_boost_interval: *interval,
+                });
+            }
+            // Queue levels are serialized as JavaScript-safe integers in trace metadata.
+            if time_quantums.len() as u128 > u128::from(MAX_SAFE_INTEGER) {
+                return Err(ExecutionError::InvalidAggregateState {});
+            }
+            SelectionPolicy::Mlfq { time_quantums }
+        }
         _ => {
             return Err(ExecutionError::UnsupportedAlgorithm {
                 algorithm: workload.algorithm.clone(),
@@ -918,7 +1071,7 @@ fn execute_cpu_internal(
         .map(|process| process.cpu_burst)
         .collect();
     let mut arrivals = order.iter().peekable();
-    let mut ready = ReadyQueue::new(policy);
+    let mut ready = ReadyQueue::new(policy, workload.processes.len());
     let mut previous: Option<usize> = None;
     let mut context_switch_time = 0_u64;
     let mut context_switch_count = 0_u64;
@@ -1009,7 +1162,7 @@ fn execute_cpu_internal(
         previous = Some(index);
         let process = &workload.processes[index];
         let segment_start = run.final_time;
-        let slice_duration = policy.slice_duration(remaining[index]);
+        let slice_duration = ready.slice_duration(policy, index, remaining[index]);
         let slice_end = segment_start
             .checked_add(slice_duration)
             .filter(|&time| time <= MAX_SAFE_INTEGER)
@@ -1027,6 +1180,16 @@ fn execute_cpu_internal(
                 time: segment_start,
             })
         });
+        if let Some((queue_level, remaining_budget)) = ready.queue_state(index) {
+            trace.collect(|history| {
+                history.events.push(CpuEvent::QueueDispatch {
+                    process_id: process.id.clone(),
+                    time: segment_start,
+                    queue_level,
+                    remaining_budget,
+                })
+            });
+        }
         loop {
             let start = run.final_time;
             let next_time = arrivals.peek().map_or(slice_end, |&&next| {
@@ -1037,6 +1200,7 @@ fn execute_cpu_internal(
             };
             let elapsed = next_time.checked_sub(start).ok_or_else(invalid)?;
             remaining[index] = remaining[index].checked_sub(elapsed).ok_or_else(invalid)?;
+            ready.consume_budget(index, elapsed).ok_or_else(invalid)?;
             timestamps[index].executed_time = timestamps[index]
                 .executed_time
                 .checked_add(elapsed)
@@ -1080,23 +1244,47 @@ fn execute_cpu_internal(
                         remaining_time: remaining[index],
                     });
                 });
+                if let Some((from_queue, to_queue, remaining_budget)) =
+                    ready.renew_budget(policy, index)
+                    && from_queue != to_queue
+                {
+                    trace.collect(|history| {
+                        history.events.push(CpuEvent::QueueLevelChange {
+                            process_id: process.id.clone(),
+                            time: next_time,
+                            from_queue,
+                            to_queue,
+                            remaining_budget,
+                        })
+                    });
+                }
                 ready.push(policy, process, index, remaining[index]);
                 break;
             }
-            if policy.should_preempt(remaining[index], &ready) {
+            if policy.should_preempt(index, remaining[index], &ready) {
                 trace.collect(|history| {
                     history.intervals.push(CpuInterval::Execution {
                         process_id: process.id.clone(),
                         start: segment_start,
                         end: next_time,
                     });
-                    history.events.push(CpuEvent::Preemption {
-                        process_id: process.id.clone(),
-                        time: next_time,
-                        remaining_time: remaining[index],
-                    });
+                    if let Some((queue_level, remaining_budget)) = ready.queue_state(index) {
+                        history.events.push(CpuEvent::PriorityPreemption {
+                            process_id: process.id.clone(),
+                            time: next_time,
+                            remaining_time: remaining[index],
+                            queue_level,
+                            remaining_budget,
+                        });
+                    } else {
+                        history.events.push(CpuEvent::Preemption {
+                            process_id: process.id.clone(),
+                            time: next_time,
+                            remaining_time: remaining[index],
+                        });
+                    }
                 });
-                ready.push(policy, process, index, remaining[index]);
+                ready.push_preempted(policy, process, index, remaining[index]);
                 break;
             }
         }
@@ -1175,6 +1363,10 @@ mod tests {
             Algorithm::Sjf {},
             Algorithm::Srtf {},
             Algorithm::RoundRobin { time_quantum: 2 },
+            Algorithm::Mlfq {
+                time_quantums: vec![2, 4],
+                priority_boost_interval: None,
+            },
         ] {
             workload.algorithm = algorithm;
             for overhead in [0, 2] {

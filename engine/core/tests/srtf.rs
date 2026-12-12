@@ -396,12 +396,17 @@ fn validation_support_and_overflow_errors_match_in_both_modes() {
     {
         let algorithm = Algorithm::Mlfq {
             time_quantums: vec![1],
-            priority_boost_interval: None,
+            priority_boost_interval: Some(10),
         };
         let mut input = workload(&[]);
         input.algorithm = algorithm.clone();
         assert_eq!(input.validate(), Ok(()));
-        cases.push((input, ExecutionError::UnsupportedAlgorithm { algorithm }));
+        cases.push((
+            input,
+            ExecutionError::UnsupportedPriorityBoost {
+                priority_boost_interval: 10,
+            },
+        ));
     }
     cases.push((
         workload(&[("P", MAX_SAFE_INTEGER, 1)]),

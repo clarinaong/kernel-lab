@@ -89,9 +89,11 @@ code: SchedulingValidationCode, };
  * quantum expiration and requeueing, then dispatch. Completion never emits expiration.
  * Positive switching follows completion/expiration/preemption. Switch-end precedes
  * arrivals at that exact timestamp, then dispatch; earlier arrivals keep their times.
+ * MLFQ emits queue-dispatch metadata after dispatch, and queue-level changes after
+ * quantum expiration. Higher-priority arrivals precede priority-preemption events.
  */
 
-export type CpuEvent = { "type": "arrival", processId: string, time: number, } | { "type": "dispatch", processId: string, time: number, } | { "type": "completion", processId: string, time: number, } | { "type": "preemption", processId: string, time: number, remainingTime: number, } | { "type": "quantumExpiration", processId: string, time: number, remainingTime: number, } | { "type": "contextSwitchStart", fromProcessId: string, time: number, } | { "type": "contextSwitchEnd", time: number, };
+export type CpuEvent = { "type": "arrival", processId: string, time: number, } | { "type": "dispatch", processId: string, time: number, } | { "type": "completion", processId: string, time: number, } | { "type": "preemption", processId: string, time: number, remainingTime: number, } | { "type": "quantumExpiration", processId: string, time: number, remainingTime: number, } | { "type": "queueDispatch", processId: string, time: number, queueLevel: number, remainingBudget: number, } | { "type": "queueLevelChange", processId: string, time: number, fromQueue: number, toQueue: number, remainingBudget: number, } | { "type": "priorityPreemption", processId: string, time: number, remainingTime: number, queueLevel: number, remainingBudget: number, } | { "type": "contextSwitchStart", fromProcessId: string, time: number, } | { "type": "contextSwitchEnd", time: number, };
 
 /**
  * A nonempty half-open CPU interval `[start, end)`.
@@ -246,7 +248,7 @@ export type CpuExecutionResult = { trace: CpuTrace | null, finalTime: number, me
  * Execution failures; validation always precedes execution support checks.
  */
 
-export type SchedulingExecutionError = { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, } | { "type": "contextSwitchOverflow", start: number, contextSwitchOverhead: number, } | { "type": "inconsistentProcessState", processId: string, } | { "type": "invalidAggregateState", } | { "type": "missingTrace", };
+export type SchedulingExecutionError = { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedPriorityBoost", priorityBoostInterval: number, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, } | { "type": "contextSwitchOverflow", start: number, contextSwitchOverhead: number, } | { "type": "inconsistentProcessState", processId: string, } | { "type": "invalidAggregateState", } | { "type": "missingTrace", };
 
 /**
  * Page replacement policy, serialized as an object such as `{"type":"fifo"}`.
