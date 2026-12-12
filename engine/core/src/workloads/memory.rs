@@ -34,6 +34,9 @@ pub enum MemoryGenerationValidationCode {
     MustBePositive,
     ExceedsMaxSafeInteger,
     ExceedsReferenceLimit,
+    InvalidStartingPage,
+    EmptyPattern,
+    ExceedsPatternLimit,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -125,6 +128,168 @@ pub fn generate_memory(
     Ok(GeneratedMemoryWorkload {
         config: config.clone(),
         generator_version: MEMORY_GENERATOR_VERSION.into(),
+        references,
+    })
+}
+
+/// Seed-free patterns; uniform generation retains its existing separate interface.
+/// Sequential wraps at page_count; repeated preserves duplicates and supplied order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum MemoryPatternConfig {
+    Sequential {
+        reference_count: u64,
+        page_count: u64,
+        starting_page: u64,
+    },
+    Repeated {
+        reference_count: u64,
+        pattern: Vec<u64>,
+    },
+}
+/// Materialized seed-free pattern with tagged identity and reproducibility metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GeneratedMemoryPattern {
+    pub config: MemoryPatternConfig,
+    pub generator_version: String,
+    pub references: Vec<u64>,
+}
+/// Wrapping and repetition rules for the seed-free patterns.
+pub const MEMORY_PATTERN_VERSION: &str = "memory-patterns-v1";
+
+fn pattern_issue(
+    errors: &mut Vec<MemoryGenerationValidationError>,
+    field: String,
+    code: MemoryGenerationValidationCode,
+) {
+    errors.push(MemoryGenerationValidationError { field, code });
+}
+impl MemoryPatternConfig {
+    fn reference_count(&self) -> u64 {
+        match self {
+            Self::Sequential {
+                reference_count, ..
+            }
+            | Self::Repeated {
+                reference_count, ..
+            } => *reference_count,
+        }
+    }
+    /// Validates even empty output, before allocating references. Both output and
+    /// supplied pattern are limited to 100,000 entries; page errors use indexed paths.
+    pub fn validate(&self) -> Result<(), Vec<MemoryGenerationValidationError>> {
+        use MemoryGenerationValidationCode as Code;
+        // Reuse uniform count and safe-integer validation without sampling.
+        let mut errors = MemoryGenerationConfig {
+            seed: 0,
+            reference_count: self.reference_count(),
+            page_count: 1,
+        }
+        .validate()
+        .err()
+        .unwrap_or_default();
+        match self {
+            Self::Sequential {
+                page_count,
+                starting_page,
+                ..
+            } => {
+                let page_errors = MemoryGenerationConfig {
+                    seed: 0,
+                    reference_count: 0,
+                    page_count: *page_count,
+                }
+                .validate()
+                .err()
+                .unwrap_or_default();
+                errors.extend(page_errors);
+                if *starting_page > MAX_SAFE_INTEGER {
+                    pattern_issue(
+                        &mut errors,
+                        "/startingPage".into(),
+                        Code::ExceedsMaxSafeInteger,
+                    );
+                } else if starting_page >= page_count {
+                    pattern_issue(
+                        &mut errors,
+                        "/startingPage".into(),
+                        Code::InvalidStartingPage,
+                    );
+                }
+            }
+            Self::Repeated { pattern, .. } => {
+                if pattern.is_empty() {
+                    pattern_issue(&mut errors, "/pattern".into(), Code::EmptyPattern);
+                }
+                if u64::try_from(pattern.len()).map_or(true, |n| n > MAX_GENERATED_REFERENCES) {
+                    pattern_issue(&mut errors, "/pattern".into(), Code::ExceedsPatternLimit);
+                }
+                for (index, &page) in pattern.iter().enumerate() {
+                    if page > MAX_SAFE_INTEGER {
+                        pattern_issue(
+                            &mut errors,
+                            format!("/pattern/{index}"),
+                            Code::ExceedsMaxSafeInteger,
+                        );
+                    }
+                }
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+}
+/// Generates exactly the requested count without randomness or unnecessary cycles.
+/// Sequential increments with checked arithmetic and wraps to zero; repeated cycles
+/// only as far as requested, including a partial final cycle. No page universe is
+/// allocated. Zero output still requires valid bounds and a nonempty repeated pattern.
+pub fn generate_memory_pattern(
+    config: &MemoryPatternConfig,
+) -> Result<GeneratedMemoryPattern, MemoryGenerationError> {
+    config
+        .validate()
+        .map_err(|errors| MemoryGenerationError::InvalidConfiguration { errors })?;
+    let count = usize::try_from(config.reference_count())
+        .map_err(|_| MemoryGenerationError::AllocationFailed {})?;
+    let mut references = Vec::new();
+    references
+        .try_reserve_exact(count)
+        .map_err(|_| MemoryGenerationError::AllocationFailed {})?;
+    match config {
+        MemoryPatternConfig::Sequential {
+            page_count,
+            starting_page,
+            ..
+        } => {
+            let mut page = *starting_page;
+            for _ in 0..count {
+                references.push(page);
+                page = page
+                    .checked_add(1)
+                    .ok_or(MemoryGenerationError::AllocationFailed {})?;
+                if page == *page_count {
+                    page = 0;
+                }
+            }
+        }
+        MemoryPatternConfig::Repeated { pattern, .. } => {
+            references.extend(pattern.iter().copied().cycle().take(count));
+        }
+    }
+    Ok(GeneratedMemoryPattern {
+        config: config.clone(),
+        generator_version: MEMORY_PATTERN_VERSION.into(),
         references,
     })
 }

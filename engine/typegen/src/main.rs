@@ -48,6 +48,8 @@ fn declarations() -> String {
     append::<workloads::CpuPreset>(&mut output, &config);
     append::<workloads::CpuPresetConfig>(&mut output, &config);
     append::<workloads::GeneratedCpuPreset>(&mut output, &config);
+    append::<workloads::MemoryPatternConfig>(&mut output, &config);
+    append::<workloads::GeneratedMemoryPattern>(&mut output, &config);
     append::<workloads::MemoryGenerationConfig>(&mut output, &config);
     append::<workloads::GeneratedMemoryWorkload>(&mut output, &config);
     append::<workloads::MemoryGenerationValidationCode>(&mut output, &config);

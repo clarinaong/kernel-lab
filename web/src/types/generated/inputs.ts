@@ -336,6 +336,19 @@ processCount: number, };
 export type GeneratedCpuPreset = { config: CpuPresetConfig, generatorVersion: string, presetVersion: string, processes: Array<ProcessInput>, };
 
 /**
+ * Seed-free patterns; uniform generation retains its existing separate interface.
+ * Sequential wraps at page_count; repeated preserves duplicates and supplied order.
+ */
+
+export type MemoryPatternConfig = { "type": "sequential", referenceCount: number, pageCount: number, startingPage: number, } | { "type": "repeated", referenceCount: number, pattern: Array<number>, };
+
+/**
+ * Materialized seed-free pattern with tagged identity and reproducibility metadata.
+ */
+
+export type GeneratedMemoryPattern = { config: MemoryPatternConfig, generatorVersion: string, references: Array<number>, };
+
+/**
  * Algorithm- and frame-independent uniform generation settings.
  */
 
@@ -355,7 +368,7 @@ pageCount: number, };
 
 export type GeneratedMemoryWorkload = { config: MemoryGenerationConfig, generatorVersion: string, references: Array<number>, };
 
-export type MemoryGenerationValidationCode = "MustBePositive" | "ExceedsMaxSafeInteger" | "ExceedsReferenceLimit";
+export type MemoryGenerationValidationCode = "MustBePositive" | "ExceedsMaxSafeInteger" | "ExceedsReferenceLimit" | "InvalidStartingPage" | "EmptyPattern" | "ExceedsPatternLimit";
 
 export type MemoryGenerationValidationError = { field: string, code: MemoryGenerationValidationCode, };
 
