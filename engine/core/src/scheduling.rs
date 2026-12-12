@@ -138,6 +138,50 @@ fn check_time(errors: &mut Vec<ValidationError>, field: String, value: u64, posi
     }
 }
 
+// Shared process validation for supplied and generated CPU inputs.
+pub(crate) fn validate_processes(processes: &[ProcessInput]) -> Vec<ValidationError> {
+    let mut errors = Vec::new();
+    let mut ids = HashSet::new();
+    let mut total = Some(0_u64);
+
+    for (index, process) in processes.iter().enumerate() {
+        let field = format!("/processes/{index}/id");
+        if process.id.trim().is_empty() {
+            errors.push(ValidationError {
+                field: field.clone(),
+                code: ValidationCode::BlankIdentifier,
+            });
+        }
+        if !ids.insert(process.id.as_str()) {
+            errors.push(ValidationError {
+                field,
+                code: ValidationCode::DuplicateIdentifier,
+            });
+        }
+        check_time(
+            &mut errors,
+            format!("/processes/{index}/arrivalTime"),
+            process.arrival_time,
+            false,
+        );
+        check_time(
+            &mut errors,
+            format!("/processes/{index}/cpuBurst"),
+            process.cpu_burst,
+            true,
+        );
+        total = total.and_then(|sum| sum.checked_add(process.cpu_burst));
+    }
+
+    if total.is_none_or(|sum| sum > MAX_SAFE_INTEGER) {
+        errors.push(ValidationError {
+            field: "/processes".into(),
+            code: ValidationCode::TotalBurstExceedsMaxSafeInteger,
+        });
+    }
+    errors
+}
+
 impl CpuWorkload {
     /// Collects all semantic issues without modifying input values or order.
     ///
@@ -148,45 +192,7 @@ impl CpuWorkload {
     /// Burst totals use checked addition even when individual bursts are invalid.
     /// This input validation does not replace future runtime overflow checks.
     pub fn validate(&self) -> Result<(), Vec<ValidationError>> {
-        let mut errors = Vec::new();
-        let mut ids = HashSet::new();
-        let mut total = Some(0_u64);
-
-        for (index, process) in self.processes.iter().enumerate() {
-            let field = format!("/processes/{index}/id");
-            if process.id.trim().is_empty() {
-                errors.push(ValidationError {
-                    field: field.clone(),
-                    code: ValidationCode::BlankIdentifier,
-                });
-            }
-            if !ids.insert(process.id.as_str()) {
-                errors.push(ValidationError {
-                    field,
-                    code: ValidationCode::DuplicateIdentifier,
-                });
-            }
-            check_time(
-                &mut errors,
-                format!("/processes/{index}/arrivalTime"),
-                process.arrival_time,
-                false,
-            );
-            check_time(
-                &mut errors,
-                format!("/processes/{index}/cpuBurst"),
-                process.cpu_burst,
-                true,
-            );
-            total = total.and_then(|sum| sum.checked_add(process.cpu_burst));
-        }
-
-        if total.is_none_or(|sum| sum > MAX_SAFE_INTEGER) {
-            errors.push(ValidationError {
-                field: "/processes".into(),
-                code: ValidationCode::TotalBurstExceedsMaxSafeInteger,
-            });
-        }
+        let mut errors = validate_processes(&self.processes);
         check_time(
             &mut errors,
             "/contextSwitchOverhead".into(),

@@ -8,6 +8,7 @@ publish = false
 typescript = ["dep:ts-rs"]
 
 [dependencies]
+rand_chacha = { version = "=0.9.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 ts-rs = { version = "12.0.1", optional = true, features = ["no-serde-warnings"] }
 

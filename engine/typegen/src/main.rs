@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use kernellab_core::{memory, scheduling};
+use kernellab_core::{memory, scheduling, workloads};
 use ts_rs::{Config, TS};
 
 fn declarations() -> String {
@@ -40,6 +40,11 @@ fn declarations() -> String {
     append::<scheduling::CpuTrace>(&mut output, &config);
     append::<scheduling::CpuExecutionResult>(&mut output, &config);
     append::<scheduling::ExecutionError>(&mut output, &config);
+    append::<workloads::CpuGenerationConfig>(&mut output, &config);
+    append::<workloads::GeneratedCpuWorkload>(&mut output, &config);
+    append::<workloads::CpuGenerationValidationCode>(&mut output, &config);
+    append::<workloads::CpuGenerationValidationError>(&mut output, &config);
+    append::<workloads::CpuGenerationError>(&mut output, &config);
     append::<memory::Algorithm>(&mut output, &config);
     append::<memory::MemoryWorkload>(&mut output, &config);
     append::<memory::ValidationCode>(&mut output, &config);
@@ -232,6 +237,30 @@ mod tests {
         assert!(output.contains("references: Array<number>"));
         assert!(output.contains("code: SchedulingValidationCode"));
         assert!(output.contains("code: MemoryValidationCode"));
+        for name in [
+            "CpuGenerationConfig",
+            "GeneratedCpuWorkload",
+            "CpuGenerationValidationCode",
+            "CpuGenerationValidationError",
+            "CpuGenerationError",
+        ] {
+            assert!(output.contains(&format!("export type {name}")));
+        }
+        for field in [
+            "seed: number",
+            "processCount: number",
+            "maxArrivalTime: number",
+            "minCpuBurst: number",
+            "maxCpuBurst: number",
+            "generatorVersion: string",
+            "config: CpuGenerationConfig",
+            "processes: Array<ProcessInput>",
+        ] {
+            assert!(output.contains(field));
+        }
+        assert!(output.contains("code: CpuGenerationValidationCode"));
+        assert!(output.contains("\"type\": \"invalidConfiguration\""));
+        assert!(output.contains("\"type\": \"invalidProcesses\""));
         assert!(output.contains("export type ProcessMetrics"));
         assert!(output.contains("export type AggregateMetrics"));
         assert!(output.contains("export type CpuOutputMode = \"trace\" | \"summary\";"));

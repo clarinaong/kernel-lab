@@ -254,6 +254,60 @@ export type CpuExecutionResult = { trace: CpuTrace | null, finalTime: number, me
 export type SchedulingExecutionError = { "type": "invalidInput", errors: Array<SchedulingValidationError>, } | { "type": "unsupportedAlgorithm", algorithm: SchedulingAlgorithm, } | { "type": "unsupportedPriorityBoost", priorityBoostInterval: number, } | { "type": "unsupportedContextSwitchOverhead", contextSwitchOverhead: number, } | { "type": "timestampOverflow", processId: string, start: number, cpuBurst: number, } | { "type": "contextSwitchOverflow", start: number, contextSwitchOverhead: number, } | { "type": "inconsistentProcessState", processId: string, } | { "type": "invalidAggregateState", } | { "type": "missingTrace", };
 
 /**
+ * Algorithm-independent CPU generation settings. Semantic validation is explicit.
+ */
+
+export type CpuGenerationConfig = {
+/**
+ * Integer seed in `[0, MAX_SAFE_INTEGER]`; zero is valid.
+ */
+seed: number,
+/**
+ * Number of processes in `[0, 10_000]`; zero returns an empty process list.
+ */
+processCount: number,
+/**
+ * Inclusive upper arrival bound in `[0, MAX_SAFE_INTEGER]`.
+ */
+maxArrivalTime: number,
+/**
+ * Inclusive lower burst bound in `[1, MAX_SAFE_INTEGER]`.
+ */
+minCpuBurst: number,
+/**
+ * Inclusive upper burst bound, at least `min_cpu_burst` and JavaScript-safe.
+ */
+maxCpuBurst: number, };
+
+/**
+ * Generated inputs in generation order, with everything needed to reproduce them.
+ */
+
+export type GeneratedCpuWorkload = { config: CpuGenerationConfig, generatorVersion: string,
+/**
+ * Identifiers are exactly `P1`, `P2`, ...; processes are never arrival-sorted.
+ */
+processes: Array<ProcessInput>, };
+
+/**
+ * Generation configuration constraints, serialized like existing validation codes.
+ */
+
+export type CpuGenerationValidationCode = "MustBePositive" | "ExceedsMaxSafeInteger" | "ExceedsProcessLimit" | "InvalidBurstRange";
+
+/**
+ * A configuration issue addressed by an RFC 6901 JSON Pointer.
+ */
+
+export type CpuGenerationValidationError = { field: string, code: CpuGenerationValidationCode, };
+
+/**
+ * Generation fails atomically: no partial process list is returned.
+ */
+
+export type CpuGenerationError = { "type": "invalidConfiguration", errors: Array<CpuGenerationValidationError>, } | { "type": "invalidProcesses", errors: Array<SchedulingValidationError>, };
+
+/**
  * Page replacement policy, serialized as an object such as `{"type":"fifo"}`.
  * All variants reject additional fields and carry no policy-specific options.
  */
