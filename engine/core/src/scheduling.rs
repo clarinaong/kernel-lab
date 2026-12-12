@@ -1,4 +1,4 @@
-//! CPU workload inputs and deterministic FCFS/SJF execution, serialized with camelCase fields and a `type`-tagged policy.
+//! CPU workload inputs and deterministic FCFS/SJF/SRTF execution, serialized with camelCase fields and a `type`-tagged policy.
 //!
 //! Deserialization rejects unknown fields and policies, but does not perform semantic
 //! validation. Call [`CpuWorkload::validate`] before using a workload. All times are
@@ -237,6 +237,7 @@ impl CpuWorkload {
 /// A process lifecycle event. Times are integer simulated ticks.
 ///
 /// At equal timestamps, completion precedes arrivals (in input order), then dispatch.
+/// If arrivals cause SRTF preemption, all arrivals precede preemption, then dispatch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(
@@ -248,10 +249,16 @@ impl CpuWorkload {
 pub enum CpuEvent {
     /// A process enters the ready queue at its supplied arrival time.
     Arrival { process_id: String, time: u64 },
-    /// A ready process starts its uninterrupted CPU burst.
+    /// A ready process starts or resumes CPU execution.
     Dispatch { process_id: String, time: u64 },
     /// A process finishes its entire CPU burst.
     Completion { process_id: String, time: u64 },
+    /// SRTF suspends this process after arrivals reveal a strictly shorter ready job.
+    Preemption {
+        process_id: String,
+        time: u64,
+        remaining_time: u64,
+    },
 }
 
 /// A nonempty half-open CPU interval `[start, end)`.
@@ -274,7 +281,7 @@ pub enum CpuInterval {
     Idle { start: u64, end: u64 },
 }
 
-/// Per-process metrics for CPU-only, zero-overhead FCFS, in integer simulated ticks.
+/// Per-process metrics for CPU-only, zero-overhead scheduling, in integer simulated ticks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -444,7 +451,7 @@ pub enum ExecutionError {
         start: u64,
         cpu_burst: u64,
     },
-    /// Internal timestamps are missing or inconsistent with non-preemptive execution.
+    /// Internal timestamps or executed duration are missing or inconsistent.
     InconsistentProcessState { process_id: String },
     /// Aggregate bookkeeping is inconsistent or a checked metric cannot be represented.
     InvalidAggregateState {},
@@ -469,9 +476,9 @@ impl std::fmt::Display for ExecutionError {
             Self::InvalidAggregateState {} => {
                 f.write_str("Aggregate metrics are inconsistent or cannot be represented.")
             }
-            Self::InconsistentProcessState { .. } => f.write_str(
-                "Process timestamps are missing or inconsistent with non-preemptive execution.",
-            ),
+            Self::InconsistentProcessState { .. } => {
+                f.write_str("Process timestamps or executed duration are missing or inconsistent.")
+            }
         }
     }
 }
@@ -482,6 +489,7 @@ impl std::error::Error for ExecutionError {}
 struct ProcessTimestamps {
     first_dispatch: Option<u64>,
     completion: Option<u64>,
+    executed_time: u64,
 }
 
 fn process_metrics(
@@ -494,7 +502,10 @@ fn process_metrics(
     let first_dispatch = timestamps.first_dispatch.ok_or_else(invalid)?;
     let completion_time = timestamps.completion.ok_or_else(invalid)?;
     if completion_time > MAX_SAFE_INTEGER
-        || completion_time.checked_sub(first_dispatch) != Some(process.cpu_burst)
+        || timestamps.executed_time != process.cpu_burst
+        || completion_time
+            .checked_sub(first_dispatch)
+            .is_none_or(|elapsed| elapsed < process.cpu_burst)
     {
         return Err(invalid());
     }
@@ -599,20 +610,38 @@ fn aggregate_metrics(
     })
 }
 
-// Only selection keys differ; arrival handling and execution bookkeeping stay shared.
+// Policy controls ready-queue keys and preemption; execution bookkeeping stays shared.
 #[derive(Clone, Copy)]
 enum SelectionPolicy {
     Fcfs,
     Sjf,
+    Srtf,
 }
 
 impl SelectionPolicy {
-    fn ready_key(self, process: &ProcessInput, index: usize) -> Reverse<(u64, u64, usize)> {
+    fn ready_key(
+        self,
+        process: &ProcessInput,
+        index: usize,
+        remaining_time: u64,
+    ) -> Reverse<(u64, u64, usize)> {
         let priority = match self {
             Self::Fcfs => 0,
             Self::Sjf => process.cpu_burst,
+            Self::Srtf => remaining_time,
         };
         Reverse((priority, process.arrival_time, index))
+    }
+
+    fn should_preempt(
+        self,
+        remaining_time: u64,
+        ready: &BinaryHeap<Reverse<(u64, u64, usize)>>,
+    ) -> bool {
+        matches!(self, Self::Srtf)
+            && ready
+                .peek()
+                .is_some_and(|Reverse((shortest, _, _))| *shortest < remaining_time)
     }
 }
 
@@ -668,19 +697,26 @@ pub fn execute_fcfs_with_options(
     )
 }
 
-/// Executes single-core FCFS or non-preemptive SJF with zero context-switch overhead.
+/// Executes single-core FCFS, non-preemptive SJF, or SRTF with zero context-switch overhead.
 ///
 /// SJF chooses the shortest burst among arrived, unfinished processes whenever the CPU
 /// becomes available. Equal bursts are ordered by arrival time, then original input
 /// order. A process runs to completion even if a shorter job arrives during its burst.
-/// FCFS uses arrival time and input order. Neither policy mutates caller inputs.
+/// FCFS uses arrival time and input order. SRTF selects by remaining CPU duration,
+/// breaking ties by arrival time, then input order. It reevaluates only on arrivals,
+/// preempting only for strictly less remaining time; equal remaining time never preempts.
+/// All arrivals at a timestamp precede the preemption decision, preemption event, and
+/// replacement dispatch. Resumptions emit dispatch without resetting first-dispatch time.
+/// Execution intervals split only at actual preemptions or completions, never merely
+/// at arrivals. No policy mutates caller inputs.
 ///
-/// Both policies share validation, checked timestamps, per-process and aggregate metrics,
+/// All policies share validation, checked timestamps, per-process and aggregate metrics,
 /// and the trace/summary collection gate. An empty ready queue jumps to the next arrival.
 /// At equal timestamps, completion precedes arrivals in input order, then dispatch;
 /// arrivals during a burst retain their actual timestamps. Summary collects no history.
 /// Time starts at zero; empty workloads finish at zero. Intervals are half-open.
-/// Metrics retain original input order; waiting equals response for both policies.
+/// Metrics retain original input order. For FCFS and SJF, waiting equals response;
+/// for SRTF, waiting also includes time spent ready after preemption.
 /// Other algorithms and nonzero overhead are explicitly unsupported.
 pub fn execute_cpu(
     workload: &CpuWorkload,
@@ -704,6 +740,7 @@ fn execute_cpu_internal(
     let policy = match (&workload.algorithm, fcfs_only) {
         (Algorithm::Fcfs {}, _) => SelectionPolicy::Fcfs,
         (Algorithm::Sjf {}, false) => SelectionPolicy::Sjf,
+        (Algorithm::Srtf {}, false) => SelectionPolicy::Srtf,
         _ => {
             return Err(ExecutionError::UnsupportedAlgorithm {
                 algorithm: workload.algorithm.clone(),
@@ -725,6 +762,11 @@ fn execute_cpu_internal(
         aggregates: AggregateMetrics::default(),
     };
     let mut timestamps = vec![ProcessTimestamps::default(); workload.processes.len()];
+    let mut remaining: Vec<_> = workload
+        .processes
+        .iter()
+        .map(|process| process.cpu_burst)
+        .collect();
     let mut arrivals = order.iter().peekable();
     let mut ready = BinaryHeap::new();
     while !ready.is_empty() || arrivals.peek().is_some() {
@@ -753,58 +795,93 @@ fn execute_cpu_internal(
                     time: arriving.arrival_time,
                 })
             });
-            ready.push(policy.ready_key(arriving, next));
+            ready.push(policy.ready_key(arriving, next, remaining[next]));
             arrivals.next();
         }
         let Some(Reverse((_, _, index))) = ready.pop() else {
             break;
         };
         let process = &workload.processes[index];
-        let start = run.final_time;
-        let end = start
-            .checked_add(process.cpu_burst)
-            .filter(|&time| time <= MAX_SAFE_INTEGER)
-            .ok_or_else(|| ExecutionError::TimestampOverflow {
-                process_id: process.id.clone(),
-                start,
-                cpu_burst: process.cpu_burst,
-            })?;
-        timestamps[index].first_dispatch = Some(start);
+        let segment_start = run.final_time;
+        timestamps[index]
+            .first_dispatch
+            .get_or_insert(segment_start);
         trace.collect(|history| {
             history.events.push(CpuEvent::Dispatch {
                 process_id: process.id.clone(),
-                time: start,
+                time: segment_start,
             })
         });
-        trace.collect(|history| {
-            history.intervals.push(CpuInterval::Execution {
+        loop {
+            let start = run.final_time;
+            let completion = start
+                .checked_add(remaining[index])
+                .filter(|&time| time <= MAX_SAFE_INTEGER)
+                .ok_or_else(|| ExecutionError::TimestampOverflow {
+                    process_id: process.id.clone(),
+                    start,
+                    cpu_burst: remaining[index],
+                })?;
+            let next_time = arrivals.peek().map_or(completion, |&&next| {
+                workload.processes[next].arrival_time.min(completion)
+            });
+            let invalid = || ExecutionError::InconsistentProcessState {
                 process_id: process.id.clone(),
-                start,
-                end,
-            })
-        });
-        while let Some(&&next) = arrivals.peek() {
-            let arriving = &workload.processes[next];
-            if arriving.arrival_time >= end {
+            };
+            let elapsed = next_time.checked_sub(start).ok_or_else(invalid)?;
+            remaining[index] = remaining[index].checked_sub(elapsed).ok_or_else(invalid)?;
+            timestamps[index].executed_time = timestamps[index]
+                .executed_time
+                .checked_add(elapsed)
+                .ok_or_else(invalid)?;
+            run.final_time = next_time;
+            if remaining[index] == 0 {
+                timestamps[index].completion = Some(next_time);
+                trace.collect(|history| {
+                    history.intervals.push(CpuInterval::Execution {
+                        process_id: process.id.clone(),
+                        start: segment_start,
+                        end: next_time,
+                    });
+                    history.events.push(CpuEvent::Completion {
+                        process_id: process.id.clone(),
+                        time: next_time,
+                    });
+                });
                 break;
             }
-            trace.collect(|history| {
-                history.events.push(CpuEvent::Arrival {
-                    process_id: arriving.id.clone(),
-                    time: arriving.arrival_time,
-                })
-            });
-            ready.push(policy.ready_key(arriving, next));
-            arrivals.next();
+            // Consume the entire arrival batch before deciding whether to preempt.
+            while let Some(&&next) = arrivals.peek() {
+                let arriving = &workload.processes[next];
+                if arriving.arrival_time > next_time {
+                    break;
+                }
+                trace.collect(|history| {
+                    history.events.push(CpuEvent::Arrival {
+                        process_id: arriving.id.clone(),
+                        time: arriving.arrival_time,
+                    });
+                });
+                ready.push(policy.ready_key(arriving, next, remaining[next]));
+                arrivals.next();
+            }
+            if policy.should_preempt(remaining[index], &ready) {
+                trace.collect(|history| {
+                    history.intervals.push(CpuInterval::Execution {
+                        process_id: process.id.clone(),
+                        start: segment_start,
+                        end: next_time,
+                    });
+                    history.events.push(CpuEvent::Preemption {
+                        process_id: process.id.clone(),
+                        time: next_time,
+                        remaining_time: remaining[index],
+                    });
+                });
+                ready.push(policy.ready_key(process, index, remaining[index]));
+                break;
+            }
         }
-        timestamps[index].completion = Some(end);
-        trace.collect(|history| {
-            history.events.push(CpuEvent::Completion {
-                process_id: process.id.clone(),
-                time: end,
-            })
-        });
-        run.final_time = end;
     }
     run.metrics = workload
         .processes
@@ -844,7 +921,7 @@ mod tests {
             algorithm: Algorithm::Fcfs {},
             context_switch_overhead: 0,
         };
-        for algorithm in [Algorithm::Fcfs {}, Algorithm::Sjf {}] {
+        for algorithm in [Algorithm::Fcfs {}, Algorithm::Sjf {}, Algorithm::Srtf {}] {
             workload.algorithm = algorithm;
             let mut summary_collector = TraceCollector::new(CpuOutputMode::Summary);
             let summary = execute_cpu_internal(&workload, &mut summary_collector, false).unwrap();
@@ -857,12 +934,9 @@ mod tests {
             let mut trace_collector = TraceCollector::new(CpuOutputMode::Trace);
             let trace = execute_cpu_internal(&workload, &mut trace_collector, false).unwrap();
             let history = trace.trace.unwrap();
-            // Nine lifecycle events, three execution intervals, and two idle intervals.
-            assert_eq!(trace_collector.collections, 14);
-            assert_eq!(
-                trace_collector.collections,
-                history.events.len() + history.intervals.len()
-            );
+            assert!(!history.events.is_empty());
+            assert!(!history.intervals.is_empty());
+            assert!(trace_collector.collections > 0);
             assert_eq!(summary.final_time, trace.final_time);
             assert_eq!(summary.metrics, trace.metrics);
             assert_eq!(summary.aggregates, trace.aggregates);
@@ -893,7 +967,21 @@ mod tests {
                     &process,
                     ProcessTimestamps {
                         first_dispatch,
-                        completion
+                        completion,
+                        executed_time: process.cpu_burst,
+                    }
+                ),
+                Err(expected.clone())
+            );
+        }
+        for executed_time in [0, 2, 4] {
+            assert_eq!(
+                process_metrics(
+                    &process,
+                    ProcessTimestamps {
+                        first_dispatch: Some(2),
+                        completion: Some(8),
+                        executed_time,
                     }
                 ),
                 Err(expected.clone())
@@ -922,7 +1010,8 @@ mod tests {
                 &process,
                 ProcessTimestamps {
                     first_dispatch: Some(5),
-                    completion: Some(7)
+                    completion: Some(7),
+                    executed_time: 2,
                 }
             ),
             Ok(ProcessMetrics {

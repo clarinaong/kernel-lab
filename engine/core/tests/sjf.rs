@@ -298,7 +298,8 @@ fn arrivals_at_completion_are_emitted_before_selecting_the_next_job() {
         .filter(|event| match event {
             CpuEvent::Arrival { time, .. }
             | CpuEvent::Dispatch { time, .. }
-            | CpuEvent::Completion { time, .. } => *time == 6,
+            | CpuEvent::Completion { time, .. }
+            | CpuEvent::Preemption { time, .. } => *time == 6,
         })
         .cloned()
         .collect();
@@ -392,7 +393,6 @@ fn invalid_inputs_overhead_unsupported_algorithms_and_timestamp_overflow() {
         },
     ));
     for algorithm in [
-        Algorithm::Srtf {},
         Algorithm::RoundRobin { time_quantum: 1 },
         Algorithm::Mlfq {
             time_quantums: vec![1],

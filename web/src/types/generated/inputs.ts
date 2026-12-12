@@ -84,9 +84,10 @@ code: SchedulingValidationCode, };
  * A process lifecycle event. Times are integer simulated ticks.
  *
  * At equal timestamps, completion precedes arrivals (in input order), then dispatch.
+ * If arrivals cause SRTF preemption, all arrivals precede preemption, then dispatch.
  */
 
-export type CpuEvent = { "type": "arrival", processId: string, time: number, } | { "type": "dispatch", processId: string, time: number, } | { "type": "completion", processId: string, time: number, };
+export type CpuEvent = { "type": "arrival", processId: string, time: number, } | { "type": "dispatch", processId: string, time: number, } | { "type": "completion", processId: string, time: number, } | { "type": "preemption", processId: string, time: number, remainingTime: number, };
 
 /**
  * A nonempty half-open CPU interval `[start, end)`.
@@ -95,7 +96,7 @@ export type CpuEvent = { "type": "arrival", processId: string, time: number, } |
 export type CpuInterval = { "type": "execution", processId: string, start: number, end: number, } | { "type": "idle", start: number, end: number, };
 
 /**
- * Per-process metrics for CPU-only, zero-overhead FCFS, in integer simulated ticks.
+ * Per-process metrics for CPU-only, zero-overhead scheduling, in integer simulated ticks.
  */
 
 export type ProcessMetrics = {
