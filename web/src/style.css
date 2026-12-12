@@ -5,13 +5,27 @@
   --surface: #ffffff;
   --primary: #0f172a;
   --secondary: #475569;
-  --border: #94a3b8;
+  --border: #64748b;
   --accent: #1d4ed8;
   --accent-hover: #1e40af;
   --focus: #1d4ed8;
   --error: #b91c1c;
   --warning: #92400e;
   --success: #166534;
+}
+
+:root[data-theme='dark'] {
+  --page: #0f172a;
+  --surface: #1e293b;
+  --primary: #f8fafc;
+  --secondary: #cbd5e1;
+  --border: #64748b;
+  --accent: #93c5fd;
+  --accent-hover: #bfdbfe;
+  --focus: #60a5fa;
+  --error: #fca5a5;
+  --warning: #fcd34d;
+  --success: #86efac;
 }
 
 @theme inline {

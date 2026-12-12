@@ -43,6 +43,8 @@ test('direct routes, refresh, history, keyboard and responsive navigation', asyn
       .getByRole('link', { name: 'KernelLab', exact: true }),
   ).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(page.getByRole('combobox', { name: 'Theme' })).toBeFocused();
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   await expect(

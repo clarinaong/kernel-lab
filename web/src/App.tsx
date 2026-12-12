@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ThemePreference } from './theme';
 
 const pages = [
   {
@@ -42,6 +43,15 @@ function currentRoute() {
   return window.location.hash.slice(1) || '/';
 }
 export default function App() {
+  const [theme, setTheme] = useState(window.kernelLabTheme.read);
+  useLayoutEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => window.kernelLabTheme.apply(theme);
+    update();
+    if (theme !== 'system') return;
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, [theme]);
   const [route, setRoute] = useState(currentRoute);
   const heading = useRef<HTMLHeadingElement>(null);
   const previousRoute = useRef(route);
@@ -70,9 +80,27 @@ export default function App() {
       </a>
       <header className="border-b border-border px-6 py-6 sm:px-8">
         <div className="mx-auto max-w-5xl">
-          <a className="text-xl font-semibold tracking-tight" href="#/">
-            KernelLab
-          </a>
+          <div className="flex items-center justify-between gap-4">
+            <a className="text-xl font-semibold tracking-tight" href="#/">
+              KernelLab
+            </a>
+            <label className="flex items-center gap-2 text-label">
+              Theme
+              <select
+                className="rounded border border-border bg-surface px-2 py-1 text-primary"
+                value={theme}
+                onChange={(event) => {
+                  const preference = event.target.value as ThemePreference;
+                  window.kernelLabTheme.save(preference);
+                  setTheme(preference);
+                }}
+              >
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+          </div>
           <nav aria-label="Primary" className="mt-5">
             <ul className="flex flex-wrap gap-x-5 gap-y-3">
               {pages.map((destination) => (
