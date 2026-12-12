@@ -92,7 +92,7 @@ jobs:
           KERNELLAB_TEST_NESTED_BASE: '1'
         run: npm run test:browser
 
-      - name: Upload browser failure reports and traces
+      - name: Upload browser failure reports
         if: failure()
         uses: actions/upload-artifact@v4
         with:

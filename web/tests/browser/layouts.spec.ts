@@ -166,10 +166,6 @@ for (const layout of ['learn', 'experiment']) {
           expect(box.y).toBeGreaterThan(previousY);
           previousY = box.y;
         }
-        await page.screenshot({
-          path: `/private/tmp/kernellab-layout-${layout}-${theme}-${viewport.width}-${viewport.zoom}.png`,
-          fullPage: true,
-        });
       });
     }
   }

@@ -98,6 +98,8 @@ for (const theme of ['light', 'dark']) {
       const submit = page.getByRole('button', { name: 'Submit', exact: true });
       const disabled = page.getByRole('button', { name: 'Unavailable button' });
       const secondary = page.getByRole('button', { name: 'Show error' });
+      // React can finish mounting after navigation's load event.
+      await expect(name).toBeVisible();
       await page.keyboard.press('Tab');
       await expect(name).toBeFocused();
       for (const control of [name, amount, choice, notes, secondary, submit]) {
@@ -171,10 +173,6 @@ for (const theme of ['light', 'dark']) {
         'border-color',
         theme === 'dark' ? 'rgb(252, 165, 165)' : 'rgb(185, 28, 28)',
       );
-      await page.screenshot({
-        path: `/private/tmp/kernellab-controls-${theme}-${width}.png`,
-        fullPage: true,
-      });
       await page.getByRole('button', { name: 'Clear error' }).click();
       await expect(amount).not.toHaveAttribute('aria-invalid');
       await expect(amount).toHaveAccessibleDescription('Enter an amount.');

@@ -116,10 +116,6 @@ for (const theme of ['light', 'dark']) {
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
       ).toBe(true);
-      await page.screenshot({
-        path: `/private/tmp/kernellab-states-${theme}-${width}.png`,
-        fullPage: true,
-      });
     });
   }
   test(`unfinished module headings and theme remain functional: ${theme}`, async ({
