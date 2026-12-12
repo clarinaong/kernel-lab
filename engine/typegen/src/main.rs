@@ -57,6 +57,8 @@ fn declarations() -> String {
     append::<memory::OccupiedFrame>(&mut output, &config);
     append::<memory::MemoryMetrics>(&mut output, &config);
     append::<memory::MemoryRun>(&mut output, &config);
+    append::<memory::MemoryExecutionOptions>(&mut output, &config);
+    append::<memory::MemoryExecutionResult>(&mut output, &config);
     append::<memory::ExecutionError>(&mut output, &config);
     append::<kernellab_wasm::ValidationResult<scheduling::CpuWorkload, scheduling::ValidationError>>(
         &mut output,

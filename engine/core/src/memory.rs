@@ -173,6 +173,34 @@ pub struct MemoryRun {
     pub metrics: MemoryMetrics,
 }
 
+/// Reuses the CPU trace/summary choice; memory retains reference events only in trace mode.
+pub use crate::scheduling::CpuOutputMode as MemoryOutputMode;
+
+/// Execution options independent of workload configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryExecutionOptions {
+    pub output_mode: MemoryOutputMode,
+}
+
+/// Memory results in either mode. None serializes as null (omitted history),
+/// distinct from Some(empty events) for a collected empty trace.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryExecutionResult {
+    pub events: Option<Vec<MemoryEvent>>,
+    pub final_frames: Vec<OccupiedFrame>,
+    pub metrics: MemoryMetrics,
+}
+
+fn collect_event(events: &mut Option<Vec<MemoryEvent>>, build: impl FnOnce() -> MemoryEvent) {
+    if let Some(events) = events {
+        events.push(build());
+    }
+}
+
 /// Structured execution failures; semantic validation precedes policy support checks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -231,6 +259,25 @@ fn increment(value: &mut u64) -> Result<(), ExecutionError> {
 /// grows with encountered pages/references, never with unused configured frames;
 /// frame count stays u64, including on wasm32, with checked index conversions.
 pub fn execute_fifo(workload: &MemoryWorkload) -> Result<MemoryRun, ExecutionError> {
+    let result = execute_fifo_with_options(
+        workload,
+        MemoryExecutionOptions {
+            output_mode: MemoryOutputMode::Trace,
+        },
+    )?;
+    Ok(MemoryRun {
+        events: result.events.unwrap_or_default(),
+        final_frames: result.final_frames,
+        metrics: result.metrics,
+    })
+}
+
+/// Executes the same FIFO loop in both modes. Summary retains occupied frames and
+/// metrics without reserving event storage or constructing reference events.
+pub fn execute_fifo_with_options(
+    workload: &MemoryWorkload,
+    options: MemoryExecutionOptions,
+) -> Result<MemoryExecutionResult, ExecutionError> {
     workload
         .validate()
         .map_err(|errors| ExecutionError::InvalidInput { errors })?;
@@ -243,10 +290,16 @@ pub fn execute_fifo(workload: &MemoryWorkload) -> Result<MemoryRun, ExecutionErr
         .ok()
         .filter(|n| *n <= MAX_SAFE_INTEGER)
         .ok_or(ExecutionError::ArithmeticOverflow {})?;
-    let mut events = Vec::new();
-    events
-        .try_reserve(workload.references.len())
-        .map_err(|_| ExecutionError::AllocationFailed {})?;
+    let mut events = match options.output_mode {
+        MemoryOutputMode::Trace => {
+            let mut events = Vec::new();
+            events
+                .try_reserve(workload.references.len())
+                .map_err(|_| ExecutionError::AllocationFailed {})?;
+            Some(events)
+        }
+        MemoryOutputMode::Summary => None,
+    };
     let mut frames: Vec<OccupiedFrame> = Vec::new();
     let mut resident = HashMap::new();
     let mut fifo = VecDeque::new();
@@ -297,7 +350,7 @@ pub fn execute_fifo(workload: &MemoryWorkload) -> Result<MemoryRun, ExecutionErr
             fifo.push_back((page, frame_index));
             (ReferenceOutcome::Fault, frame_index, evicted_page)
         };
-        events.push(MemoryEvent {
+        collect_event(&mut events, || MemoryEvent {
             reference_index,
             page,
             outcome,
@@ -310,9 +363,18 @@ pub fn execute_fifo(workload: &MemoryWorkload) -> Result<MemoryRun, ExecutionErr
         metrics.hit_rate = metrics.hits as f64 / count as f64;
         metrics.fault_rate = metrics.faults as f64 / count as f64;
     }
-    Ok(MemoryRun {
+    Ok(MemoryExecutionResult {
         events,
         final_frames: frames,
         metrics,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn summary_never_invokes_event_builder() {
+        collect_event(&mut None, || panic!("summary constructed an event"));
+    }
 }

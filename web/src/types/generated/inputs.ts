@@ -424,6 +424,19 @@ export type MemoryMetrics = { processedReferences: number, hits: number, faults:
 export type MemoryRun = { events: Array<MemoryEvent>, finalFrames: Array<OccupiedFrame>, metrics: MemoryMetrics, };
 
 /**
+ * Execution options independent of workload configuration.
+ */
+
+export type MemoryExecutionOptions = { outputMode: CpuOutputMode, };
+
+/**
+ * Memory results in either mode. None serializes as null (omitted history),
+ * distinct from Some(empty events) for a collected empty trace.
+ */
+
+export type MemoryExecutionResult = { events: Array<MemoryEvent> | null, finalFrames: Array<OccupiedFrame>, metrics: MemoryMetrics, };
+
+/**
  * Structured execution failures; semantic validation precedes policy support checks.
  */
 
