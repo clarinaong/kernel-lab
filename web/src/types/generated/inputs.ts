@@ -336,6 +336,36 @@ processCount: number, };
 export type GeneratedCpuPreset = { config: CpuPresetConfig, generatorVersion: string, presetVersion: string, processes: Array<ProcessInput>, };
 
 /**
+ * Algorithm- and frame-independent uniform generation settings.
+ */
+
+export type MemoryGenerationConfig = {
+/**
+ * JavaScript-safe unsigned seed, including zero.
+ */
+seed: number,
+/**
+ * Zero through 100,000 references, checked before allocation.
+ */
+referenceCount: number,
+/**
+ * Positive JavaScript-safe page count; identifiers lie in [0, page_count).
+ */
+pageCount: number, };
+
+export type GeneratedMemoryWorkload = { config: MemoryGenerationConfig, generatorVersion: string, references: Array<number>, };
+
+export type MemoryGenerationValidationCode = "MustBePositive" | "ExceedsMaxSafeInteger" | "ExceedsReferenceLimit";
+
+export type MemoryGenerationValidationError = { field: string, code: MemoryGenerationValidationCode, };
+
+/**
+ * Atomic failure: no partial reference string is returned.
+ */
+
+export type MemoryGenerationError = { "type": "invalidConfiguration", errors: Array<MemoryGenerationValidationError>, } | { "type": "allocationFailed", };
+
+/**
  * Page replacement policy, serialized as an object such as `{"type":"fifo"}`.
  * All variants reject additional fields and carry no policy-specific options.
  */

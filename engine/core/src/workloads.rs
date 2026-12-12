@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::scheduling::{MAX_SAFE_INTEGER, ProcessInput, ValidationError, validate_processes};
 
+mod memory;
+pub use memory::*;
+
 mod presets;
 pub use presets::{
     CPU_PRESET_VERSION, CpuPreset, CpuPresetConfig, GeneratedCpuPreset, generate_cpu_preset,
