@@ -11,6 +11,7 @@ import type {
 } from '../types/generated/inputs';
 import { initialDraft, parseDraft, validationFields } from './draft';
 import type { CpuDraft, FieldErrors } from './draft';
+import { cpuExampleDraft, type CpuExampleId } from './examples';
 
 export type CompletedRun = {
   configuration: CpuWorkload;
@@ -18,6 +19,9 @@ export type CompletedRun = {
 };
 type CpuState = {
   draft: CpuDraft;
+  loadedExampleId?: CpuExampleId;
+  exampleModified: boolean;
+  loadExample: (id: CpuExampleId) => void;
   revision: number;
   status: 'idle' | 'running';
   completed?: CompletedRun;
@@ -69,6 +73,24 @@ export function createCpuStore() {
   );
   const store = createStore<CpuState>()((set, get) => ({
     draft: initialDraft(),
+    exampleModified: false,
+    loadExample: (id) => {
+      request++;
+      stopTimer();
+      set((state) => ({
+        draft: cpuExampleDraft(id),
+        loadedExampleId: id,
+        exampleModified: false,
+        revision: state.revision + 1,
+        status: 'idle',
+        completed: undefined,
+        playing: false,
+        boundary: 0,
+        announcement: '',
+        fields: {},
+        error: undefined,
+      }));
+    },
     revision: 0,
     status: 'idle',
     fields: {},
@@ -155,6 +177,7 @@ export function createCpuStore() {
       stopTimer();
       set((state) => ({
         draft: update(state.draft),
+        exampleModified: state.loadedExampleId !== undefined,
         revision: state.revision + 1,
         completed: undefined,
         playing: false,

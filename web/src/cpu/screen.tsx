@@ -11,6 +11,7 @@ import { CpuResults } from './results';
 import { CpuTimeline } from './timeline';
 import { CpuInspectionPanel } from './inspection';
 import { CpuExplanations } from './explanations';
+import { CpuExampleControls } from './example-controls';
 import { CpuEventControls } from './event-controls';
 import { inspectionAvailability } from './inspection-state';
 
@@ -96,6 +97,11 @@ export function CpuScreen() {
             }}
           >
             <h2 className="text-xl font-semibold">Configuration</h2>
+            <CpuExampleControls
+              loadedExampleId={state.loadedExampleId}
+              exampleModified={state.exampleModified}
+              loadExample={state.loadExample}
+            />
             {state.error && (
               <ErrorState
                 announce
