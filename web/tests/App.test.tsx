@@ -68,24 +68,20 @@ test('preserves initial focus and supports skip to content', () => {
   button.remove();
 });
 
-test('unfinished module pages retain one page heading and truthful ordinary empty content', async () => {
+test('saved route exposes local storage availability truthfully', async () => {
   render(<App />);
-  for (const [path, title, description] of [
-    ['/saved', 'Saved Experiments', 'Saved experiments are not yet available.'],
-  ]) {
-    await act(async () => {
-      window.location.hash = `#${path}`;
-      window.dispatchEvent(new HashChangeEvent('hashchange'));
-    });
-    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
-    expect(
-      screen.getByRole('heading', { level: 1, name: title }),
-    ).toHaveFocus();
-    expect(
-      screen.getByRole('heading', { level: 2, name: 'Not yet available' }),
-    ).toBeVisible();
-    expect(screen.getByText(description)).toBeVisible();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  }
+  await act(async () => {
+    window.location.hash = '#/saved';
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  });
+  expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  expect(
+    screen.getByRole('heading', { name: 'Saved Experiments' }),
+  ).toHaveFocus();
+  expect(
+    screen.getByText(/Experiments are local to this browser and site/),
+  ).toBeVisible();
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'IndexedDB is not supported',
+  );
 });

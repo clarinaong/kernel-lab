@@ -1,3 +1,5 @@
+import { SaveControls } from '../saved/save-controls';
+import type { SavedRecord } from '../saved/records';
 import { SweepResults } from './sweep-results';
 import { SweepControls } from './sweep-controls';
 import { parameters } from './sweep';
@@ -12,8 +14,12 @@ import { ValidationWorkerClient } from '../validation/client';
 import { cpuPolicies, createExperimentStore } from './store';
 import { ExperimentResults } from './results';
 
-export function ExperimentScreen() {
-  const [store] = useState(createExperimentStore);
+export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
+  const [store] = useState(() => {
+    const store = createExperimentStore();
+    if (restored) store.getState().restore(restored);
+    return store;
+  });
   const state = useStore(store);
   const worker = useRef<ValidationWorkerClient | null>(null);
   useEffect(
@@ -361,6 +367,14 @@ export function ExperimentScreen() {
         }
         summary={
           <div className="space-y-4">
+            {comparison?.saved && (
+              <p role="status" className="break-words">
+                Saved results: “{comparison.saved.name}”, saved{' '}
+                {new Date(comparison.saved.timestamp).toLocaleString()}. Exact
+                engine build metadata is unavailable. Rerunning uses the current
+                engine.
+              </p>
+            )}
             <p role="status" aria-live="polite">
               {sweepResult
                 ? announcement
@@ -405,12 +419,18 @@ export function ExperimentScreen() {
           </div>
         }
         comparisonResults={
-          comparison &&
-          (comparison.snapshot.sweep ? (
-            <SweepResults comparison={comparison} />
-          ) : (
-            <ExperimentResults comparison={comparison} />
-          ))
+          comparison && (
+            <div className="space-y-6">
+              {comparison.snapshot.sweep ? (
+                <SweepResults comparison={comparison} />
+              ) : (
+                <ExperimentResults comparison={comparison} />
+              )}
+              {['success', 'cancelled', 'partial failure'].includes(
+                comparison.status,
+              ) && <SaveControls key={comparison.id} store={store} />}
+            </div>
+          )
         }
       />
     </div>

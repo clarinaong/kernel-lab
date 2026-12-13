@@ -1,3 +1,4 @@
+import type { SavedRecord } from '../saved/records';
 import { initialSweep, parseSweep } from './sweep';
 import type { SweepDraft, SweepPlan } from './sweep';
 import type { ExecutionProgress } from '../types/generated/inputs';
@@ -70,6 +71,7 @@ export type Comparison = {
     'running' | 'cancelling' | 'cancelled' | 'success' | 'partial failure';
   progress?: ExecutionProgress;
   activeJob?: string;
+  saved?: { name: string; timestamp: string };
 };
 type Configuration<D, G> = {
   experimentMode: 'single' | 'sweep';
@@ -92,6 +94,7 @@ type State = {
   memory: Configuration<MemoryDraft, MemoryGeneratorDraft>;
   busy: boolean;
   generationRun?: { module: Module; id: string; revision: number };
+  restore: (record: SavedRecord) => void;
   setExperimentMode: (mode: 'single' | 'sweep') => void;
   editSweep: (draft: SweepDraft) => void;
   setInputMode: (mode: 'manual' | 'generated') => void;
@@ -120,6 +123,39 @@ function freeze<T>(value: T): T {
     Object.freeze(value);
   }
   return value;
+}
+// Compare persisted plain data without serializing a large shared workload once
+// for every sweep job. A pair of shared arrays/objects is traversed only once.
+function sameSnapshot(left: Snapshot, right: Snapshot): boolean {
+  const visited = new WeakMap<object, WeakSet<object>>();
+  function equal(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object')
+      return false;
+    if (visited.get(a)?.has(b)) return true;
+    const matches = visited.get(a) ?? new WeakSet<object>();
+    matches.add(b);
+    visited.set(a, matches);
+    if (Array.isArray(a) || Array.isArray(b)) {
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
+        return false;
+      for (let index = 0; index < a.length; index++)
+        if (!equal(a[index], b[index])) return false;
+      return true;
+    }
+    const entries = Object.entries(a).filter(
+      ([, value]) => value !== undefined,
+    );
+    const other = b as Record<string, unknown>;
+    return (
+      entries.length ===
+        Object.values(b).filter((value) => value !== undefined).length &&
+      entries.every(
+        ([key, value]) => Object.hasOwn(b, key) && equal(value, other[key]),
+      )
+    );
+  }
+  return equal(left, right);
 }
 export const MAX_COMPARISON_JOBS = 5;
 function comparisonSnapshot(state: State): Snapshot | string {
@@ -271,6 +307,72 @@ export function createExperimentStore() {
       generationFields: {},
     },
     busy: false,
+    restore(record) {
+      const copy = structuredClone(record);
+      const module = copy.module;
+      const before = get();
+      const first = copy.comparison.snapshot.inputs[0];
+      const settings = copy.configuration.settings;
+      const base = before[module];
+      const config = {
+        ...base,
+        experimentMode: copy.experimentType,
+        sweep: copy.configuration.sweep,
+        selected: copy.configuration.selected as PolicyName[],
+        inputMode: copy.inputMode,
+        generator: copy.configuration.generator,
+        materialized: copy.comparison.snapshot.provenance,
+        generationFields: {},
+        generationError: undefined,
+        error: undefined,
+        revision: base.revision + 1,
+        generationRevision: base.generationRevision + 1,
+        draft:
+          'processes' in first
+            ? {
+                ...before.cpu.draft,
+                quantum: settings.quantum,
+                quantums: settings.quantums,
+                boost: settings.boost,
+                overhead: settings.overhead,
+                processes: first.processes.map((process) => ({
+                  key: crypto.randomUUID(),
+                  id: process.id,
+                  arrivalTime: String(process.arrivalTime),
+                  cpuBurst: String(process.cpuBurst),
+                })),
+              }
+            : {
+                ...before.memory.draft,
+                frames: settings.frames,
+                references: first.references.join(', '),
+              },
+        comparison: {
+          ...copy.comparison,
+          snapshot: freeze(copy.comparison.snapshot),
+          id: crypto.randomUUID(),
+          revision: base.revision + 1,
+          saved: { name: copy.name, timestamp: copy.createdAt },
+        },
+      };
+      const candidate = { ...before, module, [module]: config } as State;
+      const rebuilt = snapshot(candidate);
+      if (
+        typeof rebuilt === 'string' ||
+        !sameSnapshot(rebuilt, copy.comparison.snapshot)
+      )
+        throw new Error(
+          'Saved configuration does not match its materialized workload and jobs.',
+        );
+      // Invalidate both execution and generation epochs before replacing results.
+      get().abandon();
+      set({
+        module,
+        [module]: config,
+        busy: false,
+        generationRun: undefined,
+      } as Partial<State>);
+    },
     switchModule(module) {
       const current = get();
       if (current.module === module) return;

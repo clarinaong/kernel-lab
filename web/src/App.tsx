@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ThemePreference } from './theme';
 import { Select } from './components/controls';
-import { EmptyState } from './components/states';
+import { SavedExperimentsScreen } from './saved/screen';
+import type { SavedRecord } from './saved/records';
 import { CpuScreen } from './cpu/screen';
 import { ExperimentScreen } from './experiments/screen';
 import { MemoryScreen } from './memory/screen';
@@ -35,8 +36,7 @@ const pages = [
     path: '/saved',
     title: 'Saved Experiments',
     label: 'Saved Experiments',
-    text: 'Saved experiments are not yet available.',
-    unavailable: true,
+    text: 'Browse local experiment snapshots.',
   },
   {
     path: '/about',
@@ -59,10 +59,15 @@ export default function App() {
     return () => media.removeEventListener('change', update);
   }, [theme]);
   const [route, setRoute] = useState(currentRoute);
+  const [restored, setRestored] = useState<SavedRecord>();
   const heading = useRef<HTMLHeadingElement>(null);
   const previousRoute = useRef(route);
   useEffect(() => {
-    const update = () => setRoute(currentRoute());
+    const update = () => {
+      const next = currentRoute();
+      setRoute(next);
+      if (next !== '/experiments') setRestored(undefined);
+    };
     window.addEventListener('hashchange', update);
     update();
     return () => window.removeEventListener('hashchange', update);
@@ -138,11 +143,14 @@ export default function App() {
         ) : page?.path === '/memory' ? (
           <MemoryScreen />
         ) : page?.path === '/experiments' ? (
-          <ExperimentScreen />
-        ) : page?.unavailable ? (
-          <div className="mt-5">
-            <EmptyState heading="Not yet available" description={page.text} />
-          </div>
+          <ExperimentScreen restored={restored} />
+        ) : page?.path === '/saved' ? (
+          <SavedExperimentsScreen
+            onOpen={(record) => {
+              setRestored(record);
+              window.location.hash = '/experiments';
+            }}
+          />
         ) : (
           <p className="mt-5 max-w-prose text-body text-secondary">
             {page?.text ??
