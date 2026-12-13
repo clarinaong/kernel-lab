@@ -82,10 +82,6 @@ for (const theme of ['light', 'dark']) {
             () => document.documentElement.scrollWidth <= innerWidth,
           ),
         ).toBe(true);
-        await page.screenshot({
-          path: `/private/tmp/kernellab-playback-${policy}-${theme}-${width}.png`,
-          fullPage: true,
-        });
         await button('Reset').click();
         await expect(frames.getByText('Empty', { exact: true })).toHaveCount(3);
         await expect(page.getByLabel('Playback speed')).toHaveValue('0.5');

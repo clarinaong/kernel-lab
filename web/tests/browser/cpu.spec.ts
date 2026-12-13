@@ -177,12 +177,6 @@ for (const theme of ['light', 'dark']) {
         'P2 arrives and joins the ready queue. It has 2 ticks',
       );
       await expect(explanations).not.toHaveAttribute('aria-live');
-      await explanations.screenshot({
-        path: `/private/tmp/kernellab-explanations-${theme}-${width}.png`,
-      });
-      await inspector.screenshot({
-        path: `/private/tmp/kernellab-inspection-${theme}-${width}.png`,
-      });
       await boundary.selectOption('0');
       expect(workers).toHaveLength(1);
       expect(wasm).toEqual([200]);
@@ -197,10 +191,6 @@ for (const theme of ['light', 'dark']) {
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         );
-      });
-      await page.screenshot({
-        path: `/private/tmp/kernellab-cpu-${theme}-${width}.png`,
-        fullPage: true,
       });
       await boundary.selectOption('3');
       await page.getByLabel('Context-switch overhead').fill('1');
@@ -349,14 +339,12 @@ for (const scenario of [
         await page.getByLabel('Theme', { exact: true }).selectOption(theme);
         for (const width of [375, 1280]) {
           await page.setViewportSize({ width, height: 1000 });
+          await expect(timeline).toBeVisible();
           expect(
             await page.evaluate(
               () => document.documentElement.scrollWidth <= innerWidth,
             ),
           ).toBe(true);
-          await timeline.screenshot({
-            path: `/private/tmp/kernellab-timeline-patterns-${theme}-${width}.png`,
-          });
         }
       }
     }
@@ -572,9 +560,6 @@ test('steps through every SRTF event using one cursor, including preemption and 
       await next.focus();
       await page.keyboard.press('Enter');
       await expect(next).toBeFocused();
-      await page.locator('.module-visualization').screenshot({
-        path: `/private/tmp/kernellab-stepping-${theme}-${width}.png`,
-      });
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
@@ -646,9 +631,6 @@ for (const theme of ['light', 'dark']) {
       await play.focus();
       await page.keyboard.press('Enter');
       await expect(pause).toBeFocused();
-      await page.locator('.module-visualization').screenshot({
-        path: `/private/tmp/kernellab-playback-${theme}-${width}.png`,
-      });
       await page.keyboard.press('Space');
       await expect(play).toBeFocused();
       const speed = page.getByRole('combobox', { name: 'Playback speed' });
@@ -669,9 +651,6 @@ for (const theme of ['light', 'dark']) {
       await pause.click();
       await expect(play).toBeFocused();
       await speed.focus();
-      await page.locator('.module-visualization').screenshot({
-        path: `/private/tmp/kernellab-speed-${theme}-${width}.png`,
-      });
 
       expect(
         await page.evaluate(

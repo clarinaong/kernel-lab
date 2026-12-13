@@ -148,10 +148,6 @@ for (const theme of ['light', 'dark']) {
         .first()
         .boundingBox())!;
       expect(longHeader.height).toBeGreaterThan(50);
-      await page.screenshot({
-        path: `/private/tmp/kernellab-comparison-${theme}-${width}.png`,
-        fullPage: true,
-      });
       // Re-measure on viewport changes and remove the keyboard region when it no longer scrolls.
       if (width === 320) {
         await page.setViewportSize({ width: 1280, height: 900 });
