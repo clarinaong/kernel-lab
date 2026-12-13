@@ -15,6 +15,7 @@
   --chart-series-2: #7e22ce;
   --chart-series-3: #0f766e;
   --chart-series-4: #a16207;
+  --chart-series-5: #be123c;
 }
 
 :root[data-theme='dark'] {
@@ -32,6 +33,7 @@
   --chart-series-2: #d8b4fe;
   --chart-series-3: #5eead4;
   --chart-series-4: #fcd34d;
+  --chart-series-5: #fda4af;
 }
 
 @theme inline {

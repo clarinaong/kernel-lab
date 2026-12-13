@@ -23,12 +23,13 @@ import {
 } from './chart-data';
 import type { ChartAxis, ChartPoint, ChartSeries } from './chart-data';
 
-const strokes = ['', '8 4', '2 4', '10 3 2 3'];
+const strokes = ['', '8 4', '2 4', '10 3 2 3', '12 4 2 4 2 4'];
 const colors = [
   'var(--accent)',
   'var(--chart-series-2)',
   'var(--chart-series-3)',
   'var(--chart-series-4)',
+  'var(--chart-series-5)',
 ];
 
 type ChartProps<Row> = {
@@ -70,6 +71,7 @@ export function ParameterSweepChart<Row>({
   /** Domains expand when necessary to include valid supplied values. */
   xDomain?: Domain;
   yDomain?: Domain;
+  xTicks?: readonly number[];
 }) {
   return (
     <StatisticalChart
@@ -90,6 +92,7 @@ function StatisticalChart({
   yAxis,
   xDomain,
   yDomain,
+  xTicks,
 }: {
   title: string;
   kind: 'bar' | 'line';
@@ -99,6 +102,7 @@ function StatisticalChart({
   yAxis: ChartAxis;
   xDomain?: Domain;
   yDomain?: Domain;
+  xTicks?: readonly number[];
 }) {
   const id = useId();
   const hasValues = points.some(
@@ -166,6 +170,7 @@ function StatisticalChart({
         vertical={false}
       />
       <XAxis
+        ticks={xTicks ? [...xTicks] : undefined}
         dataKey="position"
         type={kind === 'line' ? 'number' : 'category'}
         domain={xDomain ? [...xDomain] : undefined}

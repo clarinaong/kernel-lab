@@ -18,6 +18,8 @@ for (const theme of ['light', 'dark']) {
       const module = page.getByLabel('Experiment module');
       await module.focus();
       await page.keyboard.press('Tab');
+      await expect(page.getByLabel('Experiment type')).toBeFocused();
+      await page.keyboard.press('Tab');
       await expect(page.getByLabel('Workload source')).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(page.getByLabel('FCFS', { exact: true })).toBeFocused();

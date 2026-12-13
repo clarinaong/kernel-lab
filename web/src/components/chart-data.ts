@@ -3,7 +3,7 @@ import { formatMetric } from './metric-format';
 
 export type ChartAxis = MetricFormatOptions & { label: string; unit?: string };
 
-/** Up to four series, each with a unique identifier and a readable name. */
+/** Up to five series, each with a unique identifier and a readable name. */
 export type ChartSeries<Row> = {
   id: string;
   name: string;
@@ -27,12 +27,12 @@ export function chartPoints<Row>(
   position: (row: Row) => string | number | null | undefined,
 ): ChartPoint[] {
   if (
-    series.length > 4 ||
+    series.length > 5 ||
     new Set(series.map((item) => item.id)).size !== series.length ||
     series.some((item) => !item.id.trim() || !item.name.trim())
   ) {
     throw new Error(
-      'Charts require at most four series with unique identifiers and readable names.',
+      'Charts require at most five series with unique identifiers and readable names.',
     );
   }
   const points = data.map((row) => {

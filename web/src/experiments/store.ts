@@ -1,3 +1,5 @@
+import { initialSweep, parseSweep } from './sweep';
+import type { SweepDraft, SweepPlan } from './sweep';
 import type { ExecutionProgress } from '../types/generated/inputs';
 import {
   initialCpuGenerator,
@@ -45,6 +47,8 @@ export const cpuPolicies: { value: Policy; label: string }[] = [
 export type Module = 'cpu' | 'memory';
 type PolicyName = Policy | MemoryDraft['policy'];
 export type Row = {
+  jobId?: string;
+  value?: number;
   policy: PolicyName;
   label: string;
   status:
@@ -53,7 +57,7 @@ export type Row = {
   cpu?: AggregateMetrics;
   memory?: MemoryMetrics;
 };
-export type Snapshot = { provenance?: Materialized } & (
+export type Snapshot = { provenance?: Materialized; sweep?: SweepPlan } & (
   | { module: 'cpu'; inputs: CpuWorkload[] }
   | { module: 'memory'; inputs: MemoryWorkload[] }
 );
@@ -68,6 +72,8 @@ export type Comparison = {
   activeJob?: string;
 };
 type Configuration<D, G> = {
+  experimentMode: 'single' | 'sweep';
+  sweep: SweepDraft;
   inputMode: 'manual' | 'generated';
   generator: G;
   generationRevision: number;
@@ -86,6 +92,8 @@ type State = {
   memory: Configuration<MemoryDraft, MemoryGeneratorDraft>;
   busy: boolean;
   generationRun?: { module: Module; id: string; revision: number };
+  setExperimentMode: (mode: 'single' | 'sweep') => void;
+  editSweep: (draft: SweepDraft) => void;
   setInputMode: (mode: 'manual' | 'generated') => void;
   editCpuGenerator: (draft: CpuGeneratorDraft) => void;
   editMemoryGenerator: (draft: MemoryGeneratorDraft) => void;
@@ -107,18 +115,34 @@ type State = {
 // Inputs contain only plain arrays, objects, strings and numbers. Freeze the
 // materialized snapshot recursively so no algorithm can alter a later job's input.
 function freeze<T>(value: T): T {
-  if (value && typeof value === 'object') {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.values(value).forEach(freeze);
     Object.freeze(value);
   }
   return value;
 }
 export const MAX_COMPARISON_JOBS = 5;
-function snapshot(state: State): Snapshot | string {
+function comparisonSnapshot(state: State): Snapshot | string {
   const config = state[state.module];
-  if (config.selected.length > MAX_COMPARISON_JOBS)
+  const quantumSweep =
+    config.experimentMode === 'sweep' && config.sweep.parameter === 'quantum';
+  const selected = quantumSweep ? ['roundRobin'] : config.selected;
+  if (
+    new Set(selected).size !== selected.length ||
+    selected.some(
+      (value) =>
+        !(state.module === 'cpu' ? cpuPolicies : memoryPolicies).some(
+          (policy) => policy.value === value,
+        ),
+    )
+  )
+    return 'Choose supported, distinct algorithms for this module.';
+  if (selected.length > MAX_COMPARISON_JOBS)
     return 'Comparison job limit exceeded (at most 5 algorithms).';
-  if (config.selected.length < 2) return 'Select at least two algorithms.';
+  if (selected.length < (config.experimentMode === 'sweep' ? 1 : 2))
+    return config.experimentMode === 'sweep'
+      ? 'Select at least one algorithm.'
+      : 'Select at least two algorithms.';
   const generated =
     config.inputMode === 'generated' ? config.materialized : undefined;
   if (
@@ -127,7 +151,14 @@ function snapshot(state: State): Snapshot | string {
   )
     return 'Generate the workload before comparing algorithms.';
   if (state.module === 'cpu') {
-    const draft = state.cpu.draft;
+    const draft = {
+      ...state.cpu.draft,
+      ...(config.experimentMode === 'sweep' &&
+      config.sweep.parameter === 'overhead'
+        ? { overhead: '0' }
+        : {}),
+      ...(quantumSweep ? { quantum: '1' } : {}),
+    };
     const shared = parseCpu({
       ...draft,
       policy: 'fcfs',
@@ -138,7 +169,7 @@ function snapshot(state: State): Snapshot | string {
       shared.input.processes = generated.workload.processes;
     const inputs: CpuWorkload[] = [];
     for (const { value } of cpuPolicies) {
-      if (!config.selected.includes(value)) continue;
+      if (!selected.includes(value)) continue;
       // Only policy settings are parsed here; shared processes and overhead
       // have already been parsed once in their original order.
       const settings = parseCpu({
@@ -154,6 +185,7 @@ function snapshot(state: State): Snapshot | string {
   }
   const shared = parseMemory({
     ...state.memory.draft,
+    ...(config.experimentMode === 'sweep' ? { frames: '1' } : {}),
     references: generated ? '' : state.memory.draft.references,
   });
   if (!shared.input) return Object.values(shared.errors).join(' ');
@@ -163,8 +195,49 @@ function snapshot(state: State): Snapshot | string {
     provenance: generated,
     module: 'memory',
     inputs: memoryPolicies
-      .filter(({ value }) => config.selected.includes(value))
+      .filter(({ value }) => selected.includes(value))
       .map(({ value }) => ({ ...shared.input, algorithm: { type: value } })),
+  });
+}
+
+function snapshot(state: State): Snapshot | string {
+  const config = state[state.module];
+  if (config.experimentMode === 'single') return comparisonSnapshot(state);
+  if (
+    (state.module === 'cpu' && config.sweep.parameter === 'frames') ||
+    (state.module === 'memory' && config.sweep.parameter !== 'frames')
+  )
+    return 'Choose a supported sweep parameter for this module.';
+  const parsed = parseSweep(
+    config.sweep,
+    config.sweep.parameter === 'quantum' ? 1 : config.selected.length,
+  );
+  if (!parsed.plan)
+    return parsed.error ?? Object.values(parsed.fields).join(' ');
+  const base = comparisonSnapshot(state);
+  if (typeof base === 'string') return base;
+  const sweep = parsed.plan;
+  if (base.module === 'cpu')
+    return freeze({
+      ...base,
+      sweep,
+      inputs: sweep.values.flatMap((value) =>
+        base.inputs.map((input) => ({
+          ...input,
+          ...(sweep.parameter === 'overhead'
+            ? { contextSwitchOverhead: value }
+            : {
+                algorithm: { type: 'roundRobin' as const, timeQuantum: value },
+              }),
+        })),
+      ),
+    });
+  return freeze({
+    ...base,
+    sweep,
+    inputs: sweep.values.flatMap((value) =>
+      base.inputs.map((input) => ({ ...input, frameCount: value })),
+    ),
   });
 }
 
@@ -176,6 +249,8 @@ export function createExperimentStore() {
   return createStore<State>((set, get) => ({
     module: 'cpu',
     cpu: {
+      experimentMode: 'single',
+      sweep: initialSweep('cpu'),
       draft: cpuDraft(),
       selected: ['fcfs', 'sjf'],
       revision: 0,
@@ -185,6 +260,8 @@ export function createExperimentStore() {
       generationFields: {},
     },
     memory: {
+      experimentMode: 'single',
+      sweep: initialSweep('memory'),
       draft: memoryDraft(),
       selected: ['fifo', 'lru'],
       revision: 0,
@@ -250,6 +327,37 @@ export function createExperimentStore() {
         [module]: {
           ...config,
           selected,
+          revision: config.revision + 1,
+          comparison: undefined,
+          error: undefined,
+        },
+      });
+    },
+    setExperimentMode(experimentMode) {
+      const module = get().module;
+      const config = get()[module];
+      if (config.experimentMode === experimentMode) return;
+      void stopActive?.();
+      generation++;
+      set({
+        [module]: {
+          ...get()[module],
+          experimentMode,
+          revision: config.revision + 1,
+          comparison: undefined,
+          error: undefined,
+        },
+      });
+    },
+    editSweep(sweep) {
+      const module = get().module;
+      const config = get()[module];
+      void stopActive?.();
+      generation++;
+      set({
+        [module]: {
+          ...get()[module],
+          sweep,
           revision: config.revision + 1,
           comparison: undefined,
           error: undefined,
@@ -456,7 +564,16 @@ export function createExperimentStore() {
         revision,
         snapshot: workload,
         status: 'running',
-        rows: workload.inputs.map((input) => ({
+        rows: workload.inputs.map((input, index) => ({
+          ...(workload.sweep
+            ? {
+                value:
+                  workload.sweep.values[
+                    Math.floor(index / workload.sweep.policyCount)
+                  ],
+                jobId: `${workload.sweep.values[Math.floor(index / workload.sweep.policyCount)]}:${input.algorithm.type}`,
+              }
+            : {}),
           policy: input.algorithm.type,
           label: [...cpuPolicies, ...memoryPolicies].find(
             (p) => p.value === input.algorithm.type,
@@ -507,14 +624,17 @@ export function createExperimentStore() {
           if (!current()) return;
           const row = comparison.rows[i];
           row.status = 'running';
-          comparison.activeJob = row.policy;
+          comparison.activeJob = row.jobId ?? row.policy;
           comparison.progress = undefined;
           publish();
           const control = {
             comparisonId: id,
-            jobId: row.policy,
+            jobId: row.jobId ?? row.policy,
             onProgress: (progress: ExecutionProgress) => {
-              if (current() && comparison.activeJob === row.policy) {
+              if (
+                current() &&
+                comparison.activeJob === (row.jobId ?? row.policy)
+              ) {
                 comparison.progress = progress;
                 publish();
               }

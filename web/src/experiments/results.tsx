@@ -1,90 +1,12 @@
+import type { SweepParameter } from './sweep';
 import { GeneratedPreview } from './generated-preview';
 import { ComparisonTable } from '../components/comparison-table';
-import type { ComparisonColumn } from '../components/comparison-table';
 import { BarComparisonChart } from '../components/statistical-charts';
 import { cpuPolicies } from './store';
 import { policies as memoryPolicies } from '../memory/draft';
-import type { Comparison, Row, Snapshot } from './store';
+import { cpuColumns, memoryColumns } from './result-columns';
+import type { Comparison, Snapshot } from './store';
 
-const identity: ComparisonColumn<Row>[] = [
-  { id: 'algorithm', header: 'Algorithm', render: (row) => row.label },
-  {
-    id: 'status',
-    header: 'Status',
-    render: (row) => (row.error ? `${row.status}: ${row.error}` : row.status),
-  },
-];
-const cpuColumns: ComparisonColumn<Row>[] = [
-  ...identity,
-  ...(['waiting', 'turnaround', 'response'] as const).map((kind) => ({
-    id: kind,
-    header: `Mean ${kind} (simulated ticks)`,
-    numeric: true as const,
-    format: 'ticks' as const,
-    value: (row: Row) => row.cpu?.[kind]?.mean,
-  })),
-  {
-    id: 'p95',
-    header: 'P95 waiting (simulated ticks)',
-    numeric: true,
-    format: 'ticks',
-    value: (row) => row.cpu?.waiting?.p95,
-  },
-  {
-    id: 'utilization',
-    header: 'CPU utilization',
-    numeric: true,
-    format: 'percentage',
-    value: (row) => row.cpu?.cpuUtilization,
-  },
-  {
-    id: 'throughput',
-    header: 'Throughput (processes / simulated tick)',
-    numeric: true,
-    format: 'throughput',
-    value: (row) => row.cpu?.throughput,
-  },
-  {
-    id: 'switches',
-    header: 'Context switches',
-    numeric: true,
-    format: 'count',
-    value: (row) => row.cpu?.contextSwitchCount,
-  },
-  {
-    id: 'switchTime',
-    header: 'Switch time (simulated ticks)',
-    numeric: true,
-    format: 'ticks',
-    value: (row) => row.cpu?.contextSwitchTime,
-  },
-];
-const memoryColumns: ComparisonColumn<Row>[] = [
-  ...identity,
-  ...(
-    [
-      'processedReferences',
-      'hits',
-      'faults',
-      'evictions',
-      'hitRate',
-      'faultRate',
-    ] as const
-  ).map((key, index) => ({
-    id: key,
-    header: [
-      'Reference count',
-      'Hits',
-      'Faults',
-      'Evictions',
-      'Hit rate',
-      'Fault rate',
-    ][index],
-    numeric: true as const,
-    format: index < 4 ? ('count' as const) : ('percentage' as const),
-    value: (row: Row) => row.memory?.[key],
-  })),
-];
 export function ExperimentResults({ comparison }: { comparison: Comparison }) {
   const cpu = comparison.snapshot.module === 'cpu';
   const successful = comparison.rows.filter(
@@ -128,89 +50,19 @@ export function ExperimentResults({ comparison }: { comparison: Comparison }) {
         }}
       />
       {successful.length > 0 && (
-        <details>
-          <summary>Comparison workload and settings snapshot</summary>
-          <p>
-            One shared workload in original input order. Only policy settings
-            vary.
-          </p>
-          {comparison.snapshot.provenance ? (
-            <>
-              <GeneratedPreview value={comparison.snapshot.provenance} />
-              <AlgorithmSettings snapshot={comparison.snapshot} />
-              <p>
-                {comparison.snapshot.module === 'cpu'
-                  ? `Context-switch overhead: ${comparison.snapshot.inputs[0].contextSwitchOverhead} simulated ticks per switch.`
-                  : `Shared frame count: ${comparison.snapshot.inputs[0].frameCount}`}
-              </p>
-            </>
-          ) : comparison.snapshot.module === 'cpu' ? (
-            <>
-              <p>
-                Context-switch overhead:{' '}
-                {comparison.snapshot.inputs[0].contextSwitchOverhead} simulated
-                ticks per switch.
-              </p>
-              <ComparisonTable
-                caption="Shared processes in input order"
-                rows={comparison.snapshot.inputs[0].processes.map(
-                  (process, index) => ({ ...process, index }),
-                )}
-                rowKey={(row) => String(row.index)}
-                rowHeader="id"
-                emptyMessage="No processes were submitted."
-                columns={[
-                  { id: 'id', header: 'Process', render: (row) => row.id },
-                  {
-                    id: 'arrival',
-                    header: 'Arrival (simulated ticks)',
-                    numeric: true,
-                    format: 'ticks',
-                    value: (row) => row.arrivalTime,
-                  },
-                  {
-                    id: 'burst',
-                    header: 'CPU burst (simulated ticks)',
-                    numeric: true,
-                    format: 'ticks',
-                    value: (row) => row.cpuBurst,
-                  },
-                ]}
-              />
-              <ul>
-                {comparison.snapshot.inputs.map(({ algorithm }, index) => (
-                  <li key={algorithm.type}>
-                    {comparison.rows[index].label}
-                    {algorithm.type === 'roundRobin' &&
-                      `: quantum ${algorithm.timeQuantum} simulated ticks`}
-                    {algorithm.type === 'mlfq' &&
-                      `: queue quantums ${algorithm.timeQuantums.join(', ')} simulated ticks; boosts ${algorithm.priorityBoostInterval === null ? 'disabled' : `every ${algorithm.priorityBoostInterval} simulated ticks`}`}
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : (
-            <>
-              <p>
-                Shared frame count: {comparison.snapshot.inputs[0].frameCount}
-              </p>
-              <p className="break-words">
-                References in input order:{' '}
-                {comparison.snapshot.inputs[0].references.join(', ') ||
-                  'Empty workload'}
-              </p>
-              <p>
-                Policies: {comparison.rows.map((row) => row.label).join(', ')}
-              </p>
-            </>
-          )}
-        </details>
+        <ComparisonSnapshot snapshot={comparison.snapshot} />
       )}
     </div>
   );
 }
 
-function AlgorithmSettings({ snapshot }: { snapshot: Snapshot }) {
+function AlgorithmSettings({
+  snapshot,
+  sweptParameter,
+}: {
+  snapshot: Snapshot;
+  sweptParameter?: SweepParameter;
+}) {
   return (
     <ul>
       {snapshot.inputs.map(({ algorithm }) => (
@@ -221,11 +73,116 @@ function AlgorithmSettings({ snapshot }: { snapshot: Snapshot }) {
             )?.label
           }
           {algorithm.type === 'roundRobin' &&
-            `: quantum ${algorithm.timeQuantum} simulated ticks`}
+            (sweptParameter === 'quantum'
+              ? ': quantum is swept'
+              : `: quantum ${algorithm.timeQuantum} simulated ticks`)}
           {algorithm.type === 'mlfq' &&
             `: queue quantums ${algorithm.timeQuantums.join(', ')} simulated ticks; boosts ${algorithm.priorityBoostInterval === null ? 'disabled' : `every ${algorithm.priorityBoostInterval} simulated ticks`}`}
         </li>
       ))}
     </ul>
+  );
+}
+
+export function ComparisonSnapshot({
+  snapshot,
+  sweptParameter,
+}: {
+  snapshot: Snapshot;
+  sweptParameter?: SweepParameter;
+}) {
+  return (
+    <details>
+      <summary>
+        {sweptParameter
+          ? 'Sweep workload and fixed settings snapshot'
+          : 'Comparison workload and settings snapshot'}
+      </summary>
+      <p>
+        {sweptParameter
+          ? 'One shared workload in original input order. Only the swept parameter and policy vary; other settings are fixed.'
+          : 'One shared workload in original input order. Only policy settings vary.'}
+      </p>
+      {snapshot.provenance ? (
+        <>
+          <GeneratedPreview value={snapshot.provenance} />
+          <AlgorithmSettings
+            snapshot={snapshot}
+            sweptParameter={sweptParameter}
+          />
+          <p>
+            {snapshot.module === 'cpu'
+              ? sweptParameter === 'overhead'
+                ? 'Context-switch overhead is swept.'
+                : `Context-switch overhead: ${snapshot.inputs[0].contextSwitchOverhead} simulated ticks per switch.`
+              : sweptParameter === 'frames'
+                ? 'Frame count is swept.'
+                : `Shared frame count: ${snapshot.inputs[0].frameCount}`}
+          </p>
+        </>
+      ) : snapshot.module === 'cpu' ? (
+        <>
+          <p>
+            {sweptParameter === 'overhead'
+              ? 'Context-switch overhead is swept.'
+              : `Context-switch overhead: ${snapshot.inputs[0].contextSwitchOverhead} simulated ticks per switch.`}
+          </p>
+          <ComparisonTable
+            caption="Shared processes in input order"
+            rows={snapshot.inputs[0].processes.map((process, index) => ({
+              ...process,
+              index,
+            }))}
+            rowKey={(row) => String(row.index)}
+            rowHeader="id"
+            emptyMessage="No processes were submitted."
+            columns={[
+              { id: 'id', header: 'Process', render: (row) => row.id },
+              {
+                id: 'arrival',
+                header: 'Arrival (simulated ticks)',
+                numeric: true,
+                format: 'ticks',
+                value: (row) => row.arrivalTime,
+              },
+              {
+                id: 'burst',
+                header: 'CPU burst (simulated ticks)',
+                numeric: true,
+                format: 'ticks',
+                value: (row) => row.cpuBurst,
+              },
+            ]}
+          />
+          <AlgorithmSettings
+            snapshot={snapshot}
+            sweptParameter={sweptParameter}
+          />
+        </>
+      ) : (
+        <>
+          <p>
+            {sweptParameter === 'frames'
+              ? 'Frame count is swept.'
+              : `Shared frame count: ${snapshot.inputs[0].frameCount}`}
+          </p>
+          <p className="break-words">
+            References in input order:{' '}
+            {snapshot.inputs[0].references.join(', ') || 'Empty workload'}
+          </p>
+          <p>
+            Policies:{' '}
+            {snapshot.inputs
+              .map(
+                (input) =>
+                  [...cpuPolicies, ...memoryPolicies].find(
+                    (policy) => policy.value === input.algorithm.type,
+                  )?.label,
+              )
+              .join(', ')}
+          </p>
+        </>
+      )}
+    </details>
   );
 }

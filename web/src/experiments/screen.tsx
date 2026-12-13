@@ -1,3 +1,6 @@
+import { SweepResults } from './sweep-results';
+import { SweepControls } from './sweep-controls';
+import { parameters } from './sweep';
 import { GenerationControls } from './generation-controls';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
@@ -25,6 +28,12 @@ export function ExperimentScreen() {
   const config = state[state.module];
   const comparison = config.comparison;
   const draft = state.cpu.draft;
+  const sweeping = config.experimentMode === 'sweep';
+  const quantumSweep = sweeping && config.sweep.parameter === 'quantum';
+  const activeRow = comparison?.rows.find(
+    (row) => (row.jobId ?? row.policy) === comparison.activeJob,
+  );
+  const sweepResult = comparison?.snapshot.sweep;
   function updateCpu(key: keyof typeof draft, value: string) {
     state.editCpu({ ...draft, [key]: value });
   }
@@ -100,6 +109,17 @@ export function ExperimentScreen() {
                   : config.inputMode === 'generated' && !config.materialized
                     ? 'No generated workload is ready. Generate before comparing.'
                     : 'Ready to compare.';
+  const announcement = !sweepResult
+    ? status
+    : comparison?.status === 'running'
+      ? 'Sweep running. Curves are incomplete.'
+      : comparison?.status === 'cancelling'
+        ? 'Cancelling sweep… Curves are incomplete.'
+        : comparison?.status === 'cancelled'
+          ? 'Sweep cancelled. Completed results belong to an incomplete sweep.'
+          : comparison?.status === 'success'
+            ? 'Sweep complete. All jobs succeeded.'
+            : 'Sweep incomplete. Some jobs failed or did not run.';
   return (
     <div className="mt-6 space-y-6">
       <Select
@@ -125,6 +145,26 @@ export function ExperimentScreen() {
             }}
           >
             <h2 className="text-xl font-semibold">Configuration</h2>
+            <Select
+              label="Experiment type"
+              value={config.experimentMode}
+              onChange={(event) =>
+                state.setExperimentMode(
+                  event.target.value === 'sweep' ? 'sweep' : 'single',
+                )
+              }
+            >
+              <option value="single">Single comparison</option>
+              <option value="sweep">Parameter sweep</option>
+            </Select>
+            {sweeping && (
+              <SweepControls
+                module={state.module}
+                draft={config.sweep}
+                selectedCount={config.selected.length}
+                edit={state.editSweep}
+              />
+            )}
             <Select
               label="Workload source"
               value={config.inputMode}
@@ -161,32 +201,38 @@ export function ExperimentScreen() {
                   materialized={config.materialized}
                 />
               ))}
-            <fieldset className="space-y-3">
-              <legend className="font-semibold">Algorithms</legend>
-              <p className="text-label">Select at least two algorithms.</p>
-              {(cpu ? cpuPolicies : memoryPolicies).map((policy) => (
-                <label key={policy.value} className="flex items-center gap-3">
-                  <input
-                    type="checkbox"
-                    checked={config.selected.includes(policy.value)}
-                    onChange={(event) =>
-                      state.select(
-                        state.module,
-                        event.target.checked
-                          ? [...config.selected, policy.value]
-                          : config.selected.filter(
-                              (value) => value !== policy.value,
-                            ),
-                      )
-                    }
-                  />
-                  {policy.label}
-                </label>
-              ))}
-            </fieldset>
+            {!quantumSweep && (
+              <fieldset className="space-y-3">
+                <legend className="font-semibold">Algorithms</legend>
+                <p className="text-label">
+                  {sweeping
+                    ? 'Select at least one algorithm.'
+                    : 'Select at least two algorithms.'}
+                </p>
+                {(cpu ? cpuPolicies : memoryPolicies).map((policy) => (
+                  <label key={policy.value} className="flex items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={config.selected.includes(policy.value)}
+                      onChange={(event) =>
+                        state.select(
+                          state.module,
+                          event.target.checked
+                            ? [...config.selected, policy.value]
+                            : config.selected.filter(
+                                (value) => value !== policy.value,
+                              ),
+                        )
+                      }
+                    />
+                    {policy.label}
+                  </label>
+                ))}
+              </fieldset>
+            )}
             {cpu ? (
               <>
-                {config.selected.includes('roundRobin') && (
+                {config.selected.includes('roundRobin') && !quantumSweep && (
                   <Input
                     label="Time quantum"
                     helpText="Simulated ticks per Round Robin time slice."
@@ -196,7 +242,7 @@ export function ExperimentScreen() {
                     }
                   />
                 )}
-                {config.selected.includes('mlfq') && (
+                {config.selected.includes('mlfq') && !quantumSweep && (
                   <>
                     <Input
                       label="Queue quantums"
@@ -216,15 +262,17 @@ export function ExperimentScreen() {
                     />
                   </>
                 )}
-                <Input
-                  label="Context-switch overhead"
-                  inputMode="numeric"
-                  helpText="Shared simulated ticks per context switch."
-                  value={draft.overhead}
-                  onChange={(event) =>
-                    updateCpu('overhead', event.target.value)
-                  }
-                />
+                {!(sweeping && config.sweep.parameter === 'overhead') && (
+                  <Input
+                    label="Context-switch overhead"
+                    inputMode="numeric"
+                    helpText="Shared simulated ticks per context switch."
+                    value={draft.overhead}
+                    onChange={(event) =>
+                      updateCpu('overhead', event.target.value)
+                    }
+                  />
+                )}
                 {config.inputMode === 'manual' && (
                   <ProcessEditor
                     processes={draft.processes}
@@ -237,17 +285,19 @@ export function ExperimentScreen() {
               </>
             ) : (
               <>
-                <Input
-                  label="Number of page frames"
-                  inputMode="numeric"
-                  value={state.memory.draft.frames}
-                  onChange={(event) =>
-                    state.editMemory({
-                      ...state.memory.draft,
-                      frames: event.target.value,
-                    })
-                  }
-                />
+                {!sweeping && (
+                  <Input
+                    label="Number of page frames"
+                    inputMode="numeric"
+                    value={state.memory.draft.frames}
+                    onChange={(event) =>
+                      state.editMemory({
+                        ...state.memory.draft,
+                        frames: event.target.value,
+                      })
+                    }
+                  />
+                )}
                 {config.inputMode === 'manual' && (
                   <Textarea
                     label="Reference string"
@@ -285,7 +335,7 @@ export function ExperimentScreen() {
                 (config.inputMode === 'generated' && !config.materialized)
               }
             >
-              Compare algorithms
+              {sweeping ? 'Run sweep' : 'Compare algorithms'}
             </Button>
             {(comparison?.status === 'running' ||
               comparison?.status === 'cancelling' ||
@@ -302,7 +352,9 @@ export function ExperimentScreen() {
                   ? 'Cancelling…'
                   : comparison.status === 'cancelled'
                     ? 'Cancelled'
-                    : 'Cancel comparison'}
+                    : sweepResult
+                      ? 'Cancel sweep'
+                      : 'Cancel comparison'}
               </Button>
             )}
           </div>
@@ -310,9 +362,11 @@ export function ExperimentScreen() {
         summary={
           <div className="space-y-4">
             <p role="status" aria-live="polite">
-              {comparison?.status === 'running'
-                ? 'Comparison running.'
-                : status}
+              {sweepResult
+                ? announcement
+                : comparison?.status === 'running'
+                  ? 'Comparison running.'
+                  : status}
             </p>
             {comparison && (
               <>
@@ -327,12 +381,10 @@ export function ExperimentScreen() {
                 </p>
                 {comparison.status === 'running' && (
                   <p>
-                    Current algorithm:{' '}
-                    {
-                      comparison.rows.find(
-                        (row) => row.policy === comparison.activeJob,
-                      )?.label
-                    }
+                    Current algorithm: {activeRow?.label}
+                    {sweepResult &&
+                      activeRow?.value !== undefined &&
+                      ` · ${parameters[sweepResult.parameter].label}: ${activeRow.value} ${parameters[sweepResult.parameter].unit}`}
                   </p>
                 )}
                 {comparison.progress && (
@@ -353,7 +405,12 @@ export function ExperimentScreen() {
           </div>
         }
         comparisonResults={
-          comparison && <ExperimentResults comparison={comparison} />
+          comparison &&
+          (comparison.snapshot.sweep ? (
+            <SweepResults comparison={comparison} />
+          ) : (
+            <ExperimentResults comparison={comparison} />
+          ))
         }
       />
     </div>

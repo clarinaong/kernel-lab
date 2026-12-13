@@ -106,12 +106,12 @@ test('series and row identifiers are validated rather than silently colliding', 
   );
   expect(() =>
     prepare(
-      Array.from({ length: 5 }, (_, index) => ({
+      Array.from({ length: 6 }, (_, index) => ({
         ...series[0],
         id: String(index),
       })),
     ),
-  ).toThrow('at most four');
+  ).toThrow('at most five');
   expect(() =>
     chartPoints(
       [...rows, ...rows],
