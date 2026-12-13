@@ -1,3 +1,6 @@
+import { engineReference } from './engine-reference';
+import { formatMetric } from '../../src/components/metric-format';
+import type { CpuWorkload } from '../../src/types/generated/inputs';
 import { expect, test, type Page } from '@playwright/test';
 
 async function inspectEvent(page: Page, name: RegExp) {
@@ -597,6 +600,7 @@ for (const theme of ['light', 'dark']) {
       page,
     }) => {
       await page.setViewportSize({ width, height: 1000 });
+      await page.clock.install();
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.goto('./#/cpu');
       await page.getByLabel('Theme', { exact: true }).selectOption(theme);
@@ -624,7 +628,7 @@ for (const theme of ['light', 'dark']) {
       await expect(play).toBeFocused();
       const pausedAt = await position();
       await expect(announcement).toHaveText('Playback paused');
-      await page.waitForTimeout(650);
+      await page.clock.runFor(650);
       await expect(selector).toHaveValue(pausedAt);
       await page.keyboard.press('Enter');
       await expect(pause).toBeFocused();
@@ -789,3 +793,157 @@ test('MLFQ explains preserved budgets from a higher-priority arrival', async ({
     'Higher-priority ready work preempts P1. It has 7 ticks remaining in queue 1 with 3 ticks of preserved budget',
   );
 });
+
+for (const type of ['fcfs', 'sjf', 'srtf', 'roundRobin', 'mlfq'] as const) {
+  test(`accessible timeline and arbitrary inspection agree with recorded ${type} output`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.goto('./#/cpu');
+    const input: CpuWorkload = {
+      processes: [
+        { id: 'P1', arrivalTime: 0, cpuBurst: 5 },
+        { id: 'P2', arrivalTime: 0, cpuBurst: 2 },
+        { id: 'P3', arrivalTime: 1, cpuBurst: 1 },
+      ],
+      contextSwitchOverhead: 1,
+      algorithm:
+        type === 'roundRobin'
+          ? { type, timeQuantum: 2 }
+          : type === 'mlfq'
+            ? { type, timeQuantums: [2, 4], priorityBoostInterval: 4 }
+            : { type },
+    };
+    const expected = await engineReference(page, baseURL!, 'cpu', input);
+    if (expected.status !== 'completed' || !expected.result.trace?.inspection)
+      throw new Error('Expected authoritative trace');
+    const trace = expected.result.trace,
+      history = trace.inspection!;
+    await page.getByLabel('Scheduling algorithm').selectOption(type);
+    await page
+      .getByRole('group', { name: 'Process 2', exact: true })
+      .getByLabel('Arrival time')
+      .fill('0');
+    await page
+      .getByRole('group', { name: 'Process 3', exact: true })
+      .getByLabel('Arrival time')
+      .fill('1');
+    await page.getByLabel('Context-switch overhead').fill('1');
+    if (type === 'mlfq') {
+      await page.getByLabel('Queue quantums', { exact: true }).fill('2, 4');
+      await page
+        .getByLabel('Priority-boost interval', { exact: true })
+        .fill('4');
+    }
+    await page
+      .getByRole('button', { name: 'Run simulation', exact: true })
+      .click();
+    const selector = page.getByLabel('Inspect trace boundary');
+    await expect(selector).toBeVisible();
+    await page.getByText('View timeline data', { exact: true }).click();
+    const intervals = page.getByRole('table', {
+      name: 'CPU timeline intervals (simulated ticks, [start, end))',
+      exact: true,
+    });
+    await expect(intervals.locator('tbody tr')).toHaveCount(
+      trace.intervals.length,
+    );
+    for (const [index, interval] of trace.intervals.entries()) {
+      await expect(
+        intervals.locator('tbody tr').nth(index).getByRole('cell'),
+      ).toHaveText([
+        interval.type === 'execution'
+          ? 'Execution'
+          : interval.type === 'idle'
+            ? 'Idle'
+            : 'Context switch',
+        interval.type === 'execution' ? interval.processId : 'Not applicable',
+        String(interval.start),
+        String(interval.end),
+        String(interval.end - interval.start),
+      ]);
+    }
+    // Reconstruct only explicit recorded replacements/splices, never dispatch choices.
+    const states = [structuredClone(history.initial)];
+    for (const change of history.changes) {
+      const state = structuredClone(states.at(-1)!);
+      state.cpu = change.cpu;
+      for (const process of change.processes)
+        state.processes[process.processIndex] = process;
+      for (const queue of change.readyQueueChanges)
+        state.readyQueues[queue.queueLevel].splice(
+          queue.start,
+          queue.deleteCount,
+          ...queue.insert,
+        );
+      states.push(state);
+    }
+    const boundaries = [
+      ...new Set([
+        states.length - 1,
+        0,
+        Math.floor(states.length / 2),
+        ...trace.events.flatMap((event, i) =>
+          [
+            'dispatch',
+            'preemption',
+            'quantumExpiration',
+            'priorityBoost',
+            'queueLevelChange',
+            'contextSwitchStart',
+            'contextSwitchEnd',
+          ].includes(event.type)
+            ? [i + 1]
+            : [],
+        ),
+        1,
+      ]),
+    ];
+    const table = page.getByRole('table', {
+      name: 'Process states (simulated ticks)',
+      exact: true,
+    });
+    const labels = {
+      notArrived: 'Not arrived',
+      ready: 'Ready',
+      running: 'Running',
+      completed: 'Completed',
+    };
+    for (const boundary of boundaries) {
+      await selector.selectOption(String(boundary));
+      for (const [index, process] of states[boundary].processes.entries())
+        await expect(
+          table.locator('tbody tr').nth(index).getByRole('cell'),
+        ).toHaveText([
+          labels[process.state],
+          String(process.remainingTime),
+          ...(type === 'mlfq'
+            ? [
+                formatMetric(process.queueLevel, { format: 'count' }),
+                formatMetric(process.remainingBudget, { format: 'count' }),
+              ]
+            : []),
+        ]);
+      for (const [level, queue] of states[boundary].readyQueues.entries()) {
+        const list = page.getByRole('list', {
+          name: `Ready queue ${level} in dispatch order`,
+          exact: true,
+        });
+        if (queue.length)
+          await expect(list.getByRole('listitem')).toHaveText(
+            queue.map((index) => `${index + 1} · ${input.processes[index].id}`),
+          );
+        else await expect(list).toHaveCount(0);
+      }
+    }
+    const metrics = page.getByRole('region', { name: 'Completed-run metrics' });
+    const switches = metrics.locator('dl').filter({
+      has: page.locator('dt').getByText('Context-switch time', { exact: true }),
+    });
+    await expect(switches.locator('dd .numeric-data')).toHaveText(
+      formatMetric(expected.result.aggregates.contextSwitchTime, {
+        format: 'ticks',
+      }),
+    );
+  });
+}

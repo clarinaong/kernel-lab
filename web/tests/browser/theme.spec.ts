@@ -136,7 +136,12 @@ for (const theme of ['light', 'dark']) {
         'color',
         theme === 'dark' ? 'rgb(248, 250, 252)' : 'rgb(15, 23, 42)',
       );
-      await expect(page.locator('main p')).toHaveCSS(
+      await expect(
+        page.getByText(
+          'Run a simulation to view execution, idle time, and context switches.',
+          { exact: true },
+        ),
+      ).toHaveCSS(
         'color',
         theme === 'dark' ? 'rgb(203, 213, 225)' : 'rgb(71, 85, 105)',
       );

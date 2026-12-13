@@ -1,3 +1,4 @@
+import { engineReference } from './engine-reference';
 import { expect, test } from '@playwright/test';
 
 for (const theme of ['light', 'dark']) {
@@ -456,3 +457,115 @@ test('Clock full scan wraps in recorded order across scan pages in the real trac
   ]);
   await expect(next).toBeDisabled();
 });
+
+for (const type of ['fifo', 'lru', 'optimal', 'clock'] as const) {
+  test(`arbitrary selection across pages replays authoritative ${type} frames and counts`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.goto('./#/memory');
+    const input = {
+      algorithm: { type },
+      frameCount: 3,
+      references: [
+        1, 2, 3, 4, 1, 2, 5, 1, 2, 3, 4, 5, 0, 1, 2, 0, 4, 1, 0, 5, 2, 4, 5, 0,
+        1,
+      ],
+    };
+    const expected = await engineReference(page, baseURL!, 'memory', input);
+    if (expected.status !== 'completed' || !expected.result.events)
+      throw new Error('Expected recorded outcomes');
+    await page.getByLabel('Replacement algorithm').selectOption(type);
+    await page.getByLabel('Reference string').fill(input.references.join(', '));
+    await page.getByRole('button', { name: 'Run simulation' }).click();
+    const inspection = page.getByRole('region', {
+      name: 'Frame inspection',
+      exact: true,
+    });
+    const events = expected.result.events;
+    const finalText = await page
+      .getByRole('region', { name: 'Completed-run results' })
+      .textContent();
+    for (const index of [24, 0, 12, 4, 23, 11, 24]) {
+      await inspection
+        .getByLabel('Reference page', { exact: true })
+        .fill(String(Math.floor(index / 12) + 1));
+      await inspection
+        .getByRole('button', { name: 'Go to reference page' })
+        .click();
+      const event = events[index];
+      await inspection
+        .getByRole('button', {
+          name: `Reference ${index}, page ${event.page}: ${event.outcome === 'hit' ? 'Hit' : 'Fault'}`,
+          exact: true,
+        })
+        .click();
+      const prefix = events.slice(0, index + 1);
+      const frames = new Map<number, number>(),
+        bits = new Map<number, boolean>();
+      for (const e of prefix) {
+        if (e.outcome === 'fault') frames.set(e.frameIndex, e.page);
+        for (const frame of e.clock?.clearedFrames ?? [])
+          bits.set(frame, false);
+        if (e.clock) bits.set(e.frameIndex, e.clock.referenceBit);
+      }
+      const items = inspection
+        .getByRole('list', { name: 'Inspected frames' })
+        .getByRole('listitem');
+      for (let frame = 0; frame < 3; frame++) {
+        await expect(
+          items
+            .nth(frame)
+            .getByText(
+              frames.has(frame) ? `Page ${frames.get(frame)}` : 'Empty',
+              { exact: true },
+            ),
+        ).toBeVisible();
+        if (type === 'clock' && frames.has(frame))
+          await expect(items.nth(frame)).toContainText(
+            `Reference bit: ${bits.get(frame) ? '1' : '0'}`,
+          );
+      }
+      for (const [label, value] of [
+        ['Cumulative hits', prefix.filter((e) => e.outcome === 'hit').length],
+        [
+          'Cumulative faults',
+          prefix.filter((e) => e.outcome === 'fault').length,
+        ],
+        [
+          'Cumulative evictions',
+          prefix.filter((e) => e.evictedPage !== null).length,
+        ],
+      ] as const) {
+        await expect(
+          inspection
+            .locator('dl')
+            .filter({
+              has: page.locator('dt').getByText(label, { exact: true }),
+            })
+            .locator('dd .numeric-data'),
+        ).toHaveText(String(value));
+      }
+      if (event.clock)
+        await expect(
+          inspection.getByText(
+            `Current hand: frame ${event.clock.handAfter}.`,
+            { exact: true },
+          ),
+        ).toBeVisible();
+      expect(
+        await page
+          .getByRole('region', { name: 'Completed-run results' })
+          .textContent(),
+      ).toBe(finalText);
+    }
+    await inspection
+      .getByRole('button', { name: 'Inspect initial state' })
+      .click();
+    await expect(
+      inspection
+        .getByRole('list', { name: 'Inspected frames' })
+        .getByText('Empty', { exact: true }),
+    ).toHaveCount(3);
+  });
+}

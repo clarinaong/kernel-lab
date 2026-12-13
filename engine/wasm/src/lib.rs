@@ -130,21 +130,32 @@ const BROWSER_LIMITS: scheduling::CpuExecutionLimits = scheduling::CpuExecutionL
 /// Run the Rust scheduler with fixed browser limits and serialize one completed result.
 #[wasm_bindgen(js_name = executeCpu)]
 pub fn execute_cpu(input: UnknownInput, options: UnknownInput) -> CpuExecutionBoundaryResult {
-    let decoded = decode::<scheduling::CpuWorkload>(input.into()).and_then(|workload| {
-        decode::<scheduling::CpuExecutionOptions>(options.into()).map(|options| (workload, options))
-    });
-    let result = match decoded {
-        Ok((workload, options)) => {
-            match scheduling::execute_cpu_with_limits(&workload, options, BROWSER_LIMITS) {
-                Ok(result) => CpuRunResult::Completed {
-                    result: Box::new(result),
-                },
-                Err(error) => CpuRunResult::Failed { error },
-            }
+    let input: JsValue = input.into();
+    let result = if cpu_input_oversized(&input) {
+        CpuRunResult::Failed {
+            error: scheduling::ExecutionError::ExecutionLimitExceeded {},
         }
-        Err(message) => CpuRunResult::Malformed {
-            error: MalformedInput { message },
-        },
+    } else {
+        let decoded = decode::<scheduling::CpuWorkload>(input).and_then(|workload| {
+            decode::<scheduling::CpuExecutionOptions>(options.into())
+                .map(|options| (workload, options))
+        });
+        match decoded {
+            Ok((workload, _)) if cpu_workload_oversized(&workload) => CpuRunResult::Failed {
+                error: scheduling::ExecutionError::ExecutionLimitExceeded {},
+            },
+            Ok((workload, options)) => {
+                match scheduling::execute_cpu_with_limits(&workload, options, BROWSER_LIMITS) {
+                    Ok(result) => CpuRunResult::Completed {
+                        result: Box::new(result),
+                    },
+                    Err(error) => CpuRunResult::Failed { error },
+                }
+            }
+            Err(message) => CpuRunResult::Malformed {
+                error: MalformedInput { message },
+            },
+        }
     };
     result
         .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
@@ -336,12 +347,7 @@ impl CpuExecutionSession {
     #[wasm_bindgen(constructor)]
     pub fn new(input: UnknownInput, options: UnknownInput) -> Self {
         let input: JsValue = input.into();
-        let oversized = oversized_array(&input, "processes", MAX_SESSION_PROCESSES)
-            || js_sys::Reflect::get(&input, &JsValue::from_str("algorithm"))
-                .ok()
-                .is_some_and(|algorithm| {
-                    oversized_array(&algorithm, "timeQuantums", MAX_MLFQ_LEVELS)
-                });
+        let oversized = cpu_input_oversized(&input);
         if oversized {
             return Self {
                 session: None,
@@ -362,8 +368,7 @@ impl CpuExecutionSession {
         };
         match decoded {
             Ok((workload, options)) => {
-                let too_many_queues = matches!(&workload.algorithm, scheduling::Algorithm::Mlfq { time_quantums, .. } if time_quantums.len() > MAX_MLFQ_LEVELS as usize);
-                if workload.processes.len() > MAX_SESSION_PROCESSES as usize || too_many_queues {
+                if cpu_workload_oversized(&workload) {
                     result.initial = Some(CpuRunResult::Failed {
                         error: scheduling::ExecutionError::ExecutionLimitExceeded {},
                     });
@@ -510,6 +515,17 @@ fn empty_progress() -> kernellab_core::session::ExecutionProgress {
     }
 }
 
+fn cpu_workload_oversized(workload: &scheduling::CpuWorkload) -> bool {
+    workload.processes.len() > MAX_SESSION_PROCESSES as usize
+        || matches!(&workload.algorithm, scheduling::Algorithm::Mlfq { time_quantums, .. } if time_quantums.len() > MAX_MLFQ_LEVELS as usize)
+}
+
+fn cpu_input_oversized(input: &JsValue) -> bool {
+    oversized_array(input, "processes", MAX_SESSION_PROCESSES)
+        || js_sys::Reflect::get(input, &JsValue::from_str("algorithm"))
+            .ok()
+            .is_some_and(|algorithm| oversized_array(&algorithm, "timeQuantums", MAX_MLFQ_LEVELS))
+}
 fn oversized_array(input: &JsValue, field: &str, limit: u32) -> bool {
     js_sys::Reflect::get(input, &JsValue::from_str(field))
         .ok()

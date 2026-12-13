@@ -24,11 +24,13 @@ test('all curated examples execute in Rust and demonstrate their stated behavior
       }: typeof import('../../src/validation/client') = await import(url);
       const client = new ValidationWorkerClient();
       try {
-        return await Promise.all(
-          configurations.map((configuration) =>
-            client.executeCpu(configuration, { outputMode: 'trace' }),
-          ),
-        );
+        // Learn Mode runs one example at a time; respect the bounded worker queue.
+        const results = [];
+        for (const configuration of configurations)
+          results.push(
+            await client.executeCpu(configuration, { outputMode: 'trace' }),
+          );
+        return results;
       } finally {
         client.dispose();
       }

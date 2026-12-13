@@ -26,11 +26,13 @@ test('curated examples demonstrate counts, recency, future knowledge, Clock and 
       }: typeof import('../../src/validation/client') = await import(url);
       const client = new ValidationWorkerClient();
       try {
-        return await Promise.all(
-          inputs.map((input) =>
-            client.executeMemory(input, { outputMode: 'trace' }),
-          ),
-        );
+        // Learn Mode runs one example at a time; respect the bounded worker queue.
+        const results = [];
+        for (const input of inputs)
+          results.push(
+            await client.executeMemory(input, { outputMode: 'trace' }),
+          );
+        return results;
       } finally {
         client.dispose();
       }

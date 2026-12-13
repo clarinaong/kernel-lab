@@ -118,20 +118,19 @@ for (const theme of ['light', 'dark']) {
       ).toBe(true);
     });
   }
-  test(`unfinished module headings and theme remain functional: ${theme}`, async ({
+  test(`implemented module headings, initial states and theme remain functional: ${theme}`, async ({
     page,
   }) => {
+    const workers: string[] = [];
+    page.on('worker', (worker) => workers.push(worker.url()));
     await page.goto('./#/');
     const select = page.getByRole('combobox', { name: 'Theme' });
     await select.selectOption(theme);
-    for (const [label, description] of [
-      ['CPU Scheduling', 'CPU scheduling simulations are not yet available.'],
-      [
-        'Page Replacement',
-        'Page replacement simulations are not yet available.',
-      ],
-      ['Experiments', 'Experiments are not yet available.'],
-      ['Saved Experiments', 'Saved experiments are not yet available.'],
+    for (const label of [
+      'CPU Scheduling',
+      'Page Replacement',
+      'Experiments',
+      'Saved Experiments',
     ]) {
       await page
         .getByRole('navigation')
@@ -141,12 +140,31 @@ for (const theme of ['light', 'dark']) {
         page.getByRole('heading', { level: 1, name: label }),
       ).toBeFocused();
       await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-      await expect(
-        page.getByRole('heading', { level: 2, name: 'Not yet available' }),
-      ).toBeVisible();
-      await expect(page.getByText(description, { exact: true })).toBeVisible();
-      await expect(page.getByRole('status')).toHaveCount(0);
+      if (label === 'CPU Scheduling' || label === 'Page Replacement') {
+        await expect(
+          page.getByRole('heading', { level: 2, name: 'Ready to run' }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole('button', { name: 'Run simulation', exact: true }),
+        ).toBeEnabled();
+      } else if (label === 'Experiments') {
+        await expect(
+          page.getByRole('button', { name: 'Compare algorithms', exact: true }),
+        ).toBeEnabled();
+        await expect(page.getByRole('status')).toHaveText('Ready to compare.');
+      } else {
+        await expect(
+          page.getByText('No saved experiments yet.', { exact: false }),
+        ).toBeVisible();
+        await expect(
+          page.getByText('Experiments are local to this browser and site.', {
+            exact: false,
+          }),
+        ).toBeVisible();
+      }
+      await expect(page.getByRole('table')).toHaveCount(0);
       await expect(page.getByRole('alert')).toHaveCount(0);
+      expect(workers).toHaveLength(0);
       await expect(select).toHaveValue(theme);
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
     }
