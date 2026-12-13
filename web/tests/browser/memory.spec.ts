@@ -269,3 +269,190 @@ test('memory and CPU drafts are independent and are not persisted across page vi
   );
   await expect(page.getByRole('table')).toHaveCount(0);
 });
+
+for (const theme of ['light', 'dark']) {
+  for (const width of [375, 1280]) {
+    test(`Clock bits, hand and ordered second chances: ${theme}, ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.goto('./#/memory');
+      await page.getByLabel('Theme', { exact: true }).selectOption(theme);
+      await page.getByLabel('Replacement algorithm').selectOption('clock');
+      const run = page.getByRole('button', { name: 'Run simulation' });
+      await run.click();
+      const inspection = page.getByRole('region', {
+        name: 'Frame inspection',
+        exact: true,
+      });
+      const frames = inspection.getByRole('list', { name: 'Inspected frames' });
+      await expect(
+        inspection.getByText('Current hand: frame 0.'),
+      ).toBeVisible();
+      await expect(frames.getByText('Empty', { exact: true })).toHaveCount(3);
+      await expect(
+        frames.getByText('Current hand', { exact: true }),
+      ).toBeVisible();
+      await expect(frames.getByText(/Reference bit:/)).toHaveCount(0);
+      await inspection
+        .getByRole('button', {
+          name: 'Reference 0, page 1: Fault',
+          exact: true,
+        })
+        .click();
+      await expect(
+        inspection.getByText('Outcome: Insertion at frame 0.'),
+      ).toBeVisible();
+      await expect(
+        inspection.getByText('Current hand: frame 1.'),
+      ).toBeVisible();
+      await inspection
+        .getByRole('button', { name: 'Reference 3, page 1: Hit', exact: true })
+        .click();
+      await expect(inspection.getByText('Hand before: frame 0.')).toBeVisible();
+      await expect(inspection.getByText('Hand after: frame 0.')).toBeVisible();
+      const replacement = inspection.getByRole('button', {
+        name: 'Reference 4, page 4: Fault',
+        exact: true,
+      });
+      await replacement.focus();
+      await page.keyboard.press('Enter');
+      await expect(replacement).toBeFocused();
+      await expect(
+        inspection
+          .getByRole('list', { name: 'Clock bit-clearing sequence' })
+          .getByRole('listitem'),
+      ).toHaveText([
+        'Clear reference bit at frame 0.',
+        'Clear reference bit at frame 1.',
+        'Clear reference bit at frame 2.',
+      ]);
+      await expect(frames.getByRole('listitem')).toHaveText([
+        'Frame 0Page 4Reference bit: 1Accessed frame · Fault',
+        'Frame 1Page 2Reference bit: 0Current hand',
+        'Frame 2Page 3Reference bit: 0',
+      ]);
+      await page.evaluate(async () => {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+      });
+      await page.screenshot({
+        path: `/private/tmp/kernellab-clock-${theme}-${width}.png`,
+        fullPage: true,
+      });
+      await inspection
+        .getByRole('button', {
+          name: 'Reference 6, page 5: Fault',
+          exact: true,
+        })
+        .click();
+      await expect(frames.getByRole('listitem')).toHaveText([
+        'Frame 0Page 4Reference bit: 1Current hand',
+        'Frame 1Page 2Reference bit: 0',
+        'Frame 2Page 5Reference bit: 1Accessed frame · Fault',
+      ]);
+      await expect(inspection.getByText('Hand after: frame 0.')).toBeVisible();
+      await expect(
+        inspection
+          .getByRole('list', { name: 'Clock bit-clearing sequence' })
+          .getByRole('listitem'),
+      ).toHaveText(['Clear reference bit at frame 1.']);
+      await inspection
+        .getByRole('button', {
+          name: 'Reference 0, page 1: Fault',
+          exact: true,
+        })
+        .click();
+      await expect(frames.getByText('Empty', { exact: true })).toHaveCount(2);
+      await page.getByLabel('Number of page frames').fill('14');
+      await expect(inspection).toHaveCount(0);
+      await expect(
+        page.getByRole('region', { name: 'Clock reference details' }),
+      ).toHaveCount(0);
+      await page
+        .getByLabel('Reference string')
+        .fill(Array.from({ length: 13 }, (_, i) => i).join(' '));
+      await run.click();
+      await page.getByRole('button', { name: 'Next reference page' }).click();
+      await page
+        .getByRole('button', {
+          name: 'Reference 12, page 12: Fault',
+          exact: true,
+        })
+        .click();
+      await expect(
+        inspection.getByText('Current hand: frame 13.'),
+      ).toBeVisible();
+      await page
+        .getByRole('button', { name: 'Show hand', exact: true })
+        .click();
+      await expect(frames.getByRole('listitem')).toHaveText([
+        'Frame 12Page 12Reference bit: 1Accessed frame · Fault',
+        'Frame 13EmptyCurrent hand',
+      ]);
+      const previous = page.getByRole('button', {
+        name: 'Previous frame page',
+        exact: true,
+      });
+      await previous.focus();
+      await page.keyboard.press('Enter');
+      await expect(previous).toBeFocused();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+    });
+  }
+}
+
+test('Clock full scan wraps in recorded order across scan pages in the real trace', async ({
+  page,
+}) => {
+  await page.goto('./#/memory');
+  await page.getByLabel('Replacement algorithm').selectOption('clock');
+  await page.getByLabel('Number of page frames').fill('25');
+  const references = [
+    ...Array.from({ length: 37 }, (_, i) => i),
+    ...Array.from({ length: 13 }, (_, i) => i + 12),
+    37,
+  ];
+  await page.getByLabel('Reference string').fill(references.join(' '));
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  await page.getByLabel('Reference page', { exact: true }).fill('5');
+  await page
+    .getByRole('button', { name: 'Go to reference page', exact: true })
+    .click();
+  await page
+    .getByRole('button', { name: 'Reference 50, page 37: Fault', exact: true })
+    .click();
+  await expect(page.getByText('Hand before: frame 12.')).toBeVisible();
+  const sequence = page.getByRole('list', {
+    name: 'Clock bit-clearing sequence',
+  });
+  await expect(sequence.getByRole('listitem')).toHaveCount(12);
+  await expect(sequence.getByRole('listitem').first()).toHaveText(
+    'Clear reference bit at frame 12.',
+  );
+  const next = page.getByRole('button', {
+    name: 'Next scan page',
+    exact: true,
+  });
+  await next.focus();
+  await page.keyboard.press('Enter');
+  await expect(next).toBeFocused();
+  await expect(sequence).toHaveAttribute('start', '13');
+  await expect(sequence.getByRole('listitem').nth(0)).toHaveText(
+    'Clear reference bit at frame 24.',
+  );
+  await expect(sequence.getByRole('listitem').nth(1)).toHaveText(
+    'Clear reference bit at frame 0.',
+  );
+  await next.click();
+  await expect(sequence.getByRole('listitem')).toHaveText([
+    'Clear reference bit at frame 11.',
+  ]);
+  await expect(next).toBeDisabled();
+});

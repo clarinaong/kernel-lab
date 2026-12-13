@@ -22,7 +22,7 @@ function PageWindow({
   size,
   onPage,
 }: {
-  subject: 'reference' | 'frame';
+  subject: 'reference' | 'frame' | 'scan';
   run: CompletedMemoryRun;
   total: number;
   page: number;
@@ -42,13 +42,22 @@ function PageWindow({
     setDraft({ run, page, text: String(page + 1), error: '' });
     onPage(page);
   }
-  const label = subject === 'reference' ? 'References' : 'Frames';
+  const singular = { reference: 'Reference', frame: 'Frame', scan: 'Scan' }[
+    subject
+  ];
+  const label = {
+    reference: 'References',
+    frame: 'Frames',
+    scan: 'Scan steps',
+  }[subject];
   return (
     <div className="space-y-3">
       <p className="text-label text-secondary">
         {total === 0
           ? `No ${subject}s in this trace.`
-          : `${label} ${count(range.start)}–${count(range.end - 1)} of ${count(total)} (zero-based indices)`}
+          : subject === 'scan'
+            ? `${label} ${count(range.start + 1)}–${count(range.end)} of ${count(total)}`
+            : `${label} ${count(range.start)}–${count(range.end - 1)} of ${count(total)} (zero-based indices)`}
       </p>
       {range.pages > 1 && (
         <form
@@ -93,7 +102,7 @@ function PageWindow({
           </div>
           <div className="memory-page-jump">
             <Input
-              label={`${subject === 'reference' ? 'Reference' : 'Frame'} page`}
+              label={`${singular} page`}
               inputMode="numeric"
               value={text}
               helpText={`Page ${count(page + 1)} of ${count(range.pages)}.`}
@@ -133,7 +142,12 @@ export function MemoryInspection({
       />
     );
   const events = run.result.events;
-  if (!events || events.length !== run.configuration.references.length)
+  if (
+    !events ||
+    events.length !== run.configuration.references.length ||
+    (run.configuration.algorithm.type === 'clock' &&
+      events.some((event) => !event.clock))
+  )
     return (
       <EmptyState
         heading="Frame inspection unavailable"
@@ -161,6 +175,7 @@ function Inspection({
   selected: number | null;
   onSelect: (index: number | null) => void;
 }) {
+  const isClock = run.configuration.algorithm.type === 'clock';
   const [navigation, setNavigation] = useState({
     run,
     references: 0,
@@ -169,8 +184,8 @@ function Inspection({
   const pages =
     navigation.run === run ? navigation : { run, references: 0, frames: 0 };
   const projection = useMemo(
-    () => projectMemory(events, selected),
-    [events, selected],
+    () => projectMemory(events, selected, isClock),
+    [events, selected, isClock],
   );
   const referenceRange = visibleRange(
     events.length,
@@ -183,6 +198,7 @@ function Inspection({
     FRAME_PAGE_SIZE,
   );
   const event = selected === null ? undefined : events[selected];
+  const hand = projection.clock?.hand;
   const accessedVisible =
     event &&
     event.frameIndex >= frameRange.start &&
@@ -196,6 +212,12 @@ function Inspection({
           reference to inspect the state immediately after it.
         </p>
       </div>
+      {isClock && (
+        <p className="text-label text-secondary">
+          Clock gives referenced pages a second chance by clearing their
+          reference bits during a scan.
+        </p>
+      )}
       <Button
         appearance="secondary"
         aria-label="Inspect initial state"
@@ -282,6 +304,9 @@ function Inspection({
           <p>Initial state: no references have been processed.</p>
         )}
       </div>
+      {event?.clock && isClock && (
+        <ClockScan key={event.referenceIndex} run={run} event={event} />
+      )}
       <div className="space-y-3">
         <h3 className="font-semibold">Counts at inspected position</h3>
         <MetricGroup>
@@ -304,6 +329,24 @@ function Inspection({
       </div>
       <div className="space-y-3">
         <h3 className="font-semibold">Inspected frames</h3>
+        {hand !== undefined && (
+          <div className="space-y-2">
+            <p>Current hand: frame {count(hand)}.</p>
+            {(hand < frameRange.start || hand >= frameRange.end) && (
+              <Button
+                appearance="secondary"
+                onClick={() =>
+                  setNavigation({
+                    ...pages,
+                    frames: Math.floor(hand / FRAME_PAGE_SIZE),
+                  })
+                }
+              >
+                Show hand
+              </Button>
+            )}
+          </div>
+        )}
         <PageWindow
           subject="frame"
           run={run}
@@ -330,6 +373,15 @@ function Inspection({
                   <p className="font-semibold">
                     {page === undefined ? 'Empty' : `Page ${count(page)}`}
                   </p>
+                  {projection.clock && page !== undefined && (
+                    <p className="text-label">
+                      Reference bit:{' '}
+                      {projection.clock.referenceBits.get(index) ? '1' : '0'}
+                    </p>
+                  )}
+                  {projection.clock?.hand === index && (
+                    <p className="text-label font-semibold">Current hand</p>
+                  )}
                   {accessed && (
                     <p className="text-label">
                       Accessed frame ·{' '}
@@ -342,6 +394,69 @@ function Inspection({
           )}
         </ol>
       </div>
+    </section>
+  );
+}
+
+function ClockScan({
+  run,
+  event,
+}: {
+  run: CompletedMemoryRun;
+  event: MemoryEvent;
+}) {
+  const [navigation, setNavigation] = useState({ run, event, page: 0 });
+  const page =
+    navigation.run === run && navigation.event === event ? navigation.page : 0;
+  const delta = event.clock;
+  if (!delta) return null;
+  const range = visibleRange(delta.clearedFrames.length, page, FRAME_PAGE_SIZE);
+  return (
+    <section aria-label="Clock reference details" className="space-y-3">
+      <h3 className="font-semibold">Clock reference details</h3>
+      <p>Hand before: frame {count(delta.handBefore)}.</p>
+      <h4 className="font-semibold">Bit clears in scan order</h4>
+      {delta.clearedFrames.length === 0 ? (
+        <p>No reference bits were cleared.</p>
+      ) : (
+        <>
+          <PageWindow
+            subject="scan"
+            run={run}
+            total={delta.clearedFrames.length}
+            page={page}
+            size={FRAME_PAGE_SIZE}
+            onPage={(page) => setNavigation({ run, event, page })}
+          />
+          <ol
+            aria-label="Clock bit-clearing sequence"
+            start={range.start + 1}
+            className="list-decimal pl-6 space-y-2"
+          >
+            {delta.clearedFrames
+              .slice(range.start, range.end)
+              .map((frame, offset) => (
+                <li key={range.start + offset}>
+                  Clear reference bit at frame {count(frame)}.
+                </li>
+              ))}
+          </ol>
+          <p className="text-label text-secondary">
+            These steps show bits cleared during this reference. The accessed
+            frame’s final bit is shown in the inspected frames.
+          </p>
+        </>
+      )}
+      <p>
+        Outcome:{' '}
+        {event.outcome === 'hit'
+          ? 'Hit'
+          : event.evictedPage === null
+            ? 'Insertion'
+            : 'Replacement'}{' '}
+        at frame {count(event.frameIndex)}.
+      </p>
+      <p>Hand after: frame {count(delta.handAfter)}.</p>
     </section>
   );
 }

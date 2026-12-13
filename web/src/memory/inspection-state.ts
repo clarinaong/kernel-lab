@@ -8,8 +8,12 @@ export const FRAME_PAGE_SIZE = 12;
 export function projectMemory(
   events: readonly MemoryEvent[],
   selected: number | null,
+  includeClock = false,
 ) {
   const frames = new Map<number, number>();
+  const clock = includeClock
+    ? { hand: 0, referenceBits: new Map<number, boolean>() }
+    : undefined;
   let hits = 0;
   let faults = 0;
   let evictions = 0;
@@ -21,8 +25,16 @@ export function projectMemory(
       frames.set(event.frameIndex, event.page);
     }
     if (event.evictedPage !== null) evictions++;
+    if (clock && event.clock) {
+      // Replay the recorded clears before the accessed slot's final bit. A
+      // replacement can clear and then set the same slot during one reference.
+      for (const frame of event.clock.clearedFrames)
+        clock.referenceBits.set(frame, false);
+      clock.referenceBits.set(event.frameIndex, event.clock.referenceBit);
+      clock.hand = event.clock.handAfter;
+    }
   }
-  return { frames, hits, faults, evictions };
+  return { frames, hits, faults, evictions, ...(clock ? { clock } : {}) };
 }
 
 // Arithmetic ranges stay sparse even for a JavaScript-safe maximum frame count.
