@@ -1,3 +1,4 @@
+import { captureConfiguration } from './configuration';
 import type { SavedRecord } from '../saved/records';
 import { initialSweep, parseSweep } from './sweep';
 import type { SweepDraft, SweepPlan } from './sweep';
@@ -72,6 +73,7 @@ export type Comparison = {
   progress?: ExecutionProgress;
   activeJob?: string;
   saved?: { name: string; timestamp: string };
+  configuration?: SavedRecord['configuration'];
 };
 type Configuration<D, G> = {
   experimentMode: 'single' | 'sweep';
@@ -349,6 +351,7 @@ export function createExperimentStore() {
               },
         comparison: {
           ...copy.comparison,
+          configuration: freeze(copy.configuration),
           snapshot: freeze(copy.comparison.snapshot),
           id: crypto.randomUUID(),
           revision: base.revision + 1,
@@ -665,6 +668,7 @@ export function createExperimentStore() {
         id,
         revision,
         snapshot: workload,
+        configuration: freeze(captureConfiguration(state)),
         status: 'running',
         rows: workload.inputs.map((input, index) => ({
           ...(workload.sweep

@@ -426,9 +426,12 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
               ) : (
                 <ExperimentResults comparison={comparison} />
               )}
-              {['success', 'cancelled', 'partial failure'].includes(
-                comparison.status,
-              ) && <SaveControls key={comparison.id} store={store} />}
+              <SaveControls
+                key={comparison.id}
+                store={store}
+                comparison={comparison}
+                executionActive={state.busy}
+              />
             </div>
           )
         }

@@ -1,3 +1,4 @@
+import { captureConfiguration } from '../experiments/configuration';
 import type { Comparison } from '../experiments/store';
 import { cpuPolicies } from '../experiments/store';
 import { policies } from '../memory/draft';
@@ -58,18 +59,7 @@ export function createSavedRecord(state: State, name: string): SavedRecord {
     inputMode: config.inputMode,
     // The worker currently exposes no engine build/version identifier.
     engineVersion: null,
-    configuration: {
-      selected: config.selected,
-      sweep: config.sweep,
-      generator: config.generator,
-      settings: {
-        quantum: state.cpu.draft.quantum,
-        quantums: state.cpu.draft.quantums,
-        boost: state.cpu.draft.boost,
-        overhead: state.cpu.draft.overhead,
-        frames: state.memory.draft.frames,
-      },
-    },
+    configuration: comparison.configuration ?? captureConfiguration(state),
     comparison: {
       snapshot: comparison.snapshot,
       rows: comparison.rows,

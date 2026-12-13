@@ -1,3 +1,5 @@
+import { ExportControls } from '../exports/controls';
+import type { Comparison } from '../experiments/store';
 import { useEffect, useRef, useState } from 'react';
 import type { createExperimentStore } from '../experiments/store';
 import { createSavedRecord } from './records';
@@ -8,11 +10,20 @@ type Store = ReturnType<typeof createExperimentStore>;
 export function SaveControls({
   store,
   storage = new ExperimentStorage(),
+  comparison: displayed,
+  executionActive = false,
 }: {
   store: Store;
   storage?: ExperimentStorage;
+  comparison?: Comparison;
+  executionActive?: boolean;
 }) {
-  const [name, setName] = useState('');
+  const comparison =
+    displayed ?? store.getState()[store.getState().module].comparison;
+  const terminal =
+    !!comparison &&
+    ['success', 'cancelled', 'partial failure'].includes(comparison.status);
+  const [name, setName] = useState(comparison?.saved?.name ?? '');
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -45,29 +56,41 @@ export function SaveControls({
     }
   }
   return (
-    <section aria-label="Save experiment" className="space-y-3">
-      <p>
-        Save a snapshot locally in this browser and site. Browser data clearing
-        can remove saved experiments.
-      </p>
-      <Input
-        label="Experiment name"
-        value={name}
-        maxLength={200}
-        onChange={(event) => setName(event.target.value)}
-      />
-      <Button disabled={pending} onClick={() => void save()}>
-        {pending ? 'Saving…' : 'Save experiment'}
-      </Button>
-      {message && (
-        <p role="status" className="break-words">
-          {message}{' '}
-          <a href="#/saved" className="underline">
-            Browse saved experiments
-          </a>
-        </p>
+    <div className="space-y-6">
+      {terminal && (
+        <section aria-label="Save experiment" className="space-y-3">
+          <p>
+            Save a snapshot locally in this browser and site. Browser data
+            clearing can remove saved experiments.
+          </p>
+          <Input
+            label="Experiment name"
+            helpText="Optional for exports; required when saving locally."
+            value={name}
+            maxLength={200}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <Button disabled={pending} onClick={() => void save()}>
+            {pending ? 'Saving…' : 'Save experiment'}
+          </Button>
+          {message && (
+            <p role="status" className="break-words">
+              {message}{' '}
+              <a href="#/saved" className="underline">
+                Browse saved experiments
+              </a>
+            </p>
+          )}
+          {error && <p role="alert">{error}</p>}
+        </section>
       )}
-      {error && <p role="alert">{error}</p>}
-    </section>
+      {comparison && (
+        <ExportControls
+          comparison={comparison}
+          name={name}
+          executionActive={executionActive}
+        />
+      )}
+    </div>
   );
 }
