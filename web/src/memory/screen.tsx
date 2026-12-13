@@ -9,6 +9,7 @@ import { policies } from './draft';
 import type { MemoryDraft } from './draft';
 import { createMemoryStore } from './store';
 import { MemoryResults } from './results';
+import { MemoryInspection } from './inspection';
 
 export function MemoryScreen() {
   const [store] = useState(createMemoryStore);
@@ -108,6 +109,13 @@ export function MemoryScreen() {
               onChange={(event) => update('references', event.target.value)}
             />
           </form>
+        }
+        visualization={
+          <MemoryInspection
+            run={state.completed}
+            selected={state.selectedReference}
+            onSelect={state.selectReference}
+          />
         }
         explanation={
           <p className="max-w-prose text-secondary">

@@ -44,8 +44,8 @@ export function MemoryResults({ run }: { run: CompletedMemoryRun }) {
           configured frames
         </p>
         <p className="text-label text-secondary">
-          Counts describe page references. Rates are percentages of processed
-          references.
+          Final totals for the completed run. Counts describe page references.
+          Rates are percentages of processed references.
         </p>
       </div>
       <MetricGroup>

@@ -337,3 +337,54 @@ test('large frame configuration only renders occupied slots, and large occupied 
   ).toBeVisible();
   expect(run.result.clock).toEqual({ hand: 1, referenceBits: [true] });
 });
+
+test('inspection shares one cursor, never executes on selection, resets on rerun and clears on configuration edits', async () => {
+  const traced: MemoryRunResult = {
+    ...completed,
+    result: {
+      ...completed.result,
+      events: [1, 2, 3, 1, 4, 2, 5].map((page, referenceIndex) => ({
+        referenceIndex,
+        page,
+        outcome: referenceIndex === 3 || referenceIndex === 5 ? 'hit' : 'fault',
+        frameIndex: [0, 1, 2, 0, 0, 1, 1][referenceIndex],
+        evictedPage: [null, null, null, null, 1, null, 2][referenceIndex],
+      })),
+    },
+  };
+  const original = structuredClone(traced);
+  render(<MemoryScreen />);
+  await act(async () => run());
+  clients[0].executeMemory.mockResolvedValue(traced);
+  await act(async () => run());
+  const results = screen.getByRole('region', { name: 'Completed-run results' });
+  const final = results.textContent;
+  for (const name of [
+    'Reference 6, page 5: Fault',
+    'Reference 0, page 1: Fault',
+    'Reference 3, page 1: Hit',
+    'Inspect initial state',
+  ]) {
+    fireEvent.click(screen.getByRole('button', { name }));
+  }
+  expect(clients[0].executeMemory).toHaveBeenCalledTimes(2);
+  expect(results.textContent).toBe(final);
+  expect(traced).toEqual(original);
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Reference 6, page 5: Fault' }),
+  );
+  await act(async () => run());
+  expect(
+    screen.getByRole('button', { name: 'Inspect initial state' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Reference 3, page 1: Hit' }),
+  );
+  edit('Reference string', '0');
+  expect(
+    screen.queryByRole('list', { name: 'Inspected frames' }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Reference 3, page 1: Hit' }),
+  ).not.toBeInTheDocument();
+});

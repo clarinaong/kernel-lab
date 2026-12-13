@@ -67,6 +67,82 @@ for (const theme of ['light', 'dark']) {
       await expect(page.getByRole('status')).toHaveText(
         'Simulation complete. Results are available below.',
       );
+      const inspection = page.getByRole('region', {
+        name: 'Frame inspection',
+        exact: true,
+      });
+      const inspectedFrames = inspection.getByRole('list', {
+        name: 'Inspected frames',
+      });
+      await expect(
+        inspectedFrames.getByText('Empty', { exact: true }),
+      ).toHaveCount(3);
+      const first = inspection.getByRole('button', {
+        name: 'Reference 0, page 1: Fault',
+        exact: true,
+      });
+      await first.focus();
+      await page.keyboard.press('Enter');
+      await expect(first).toBeFocused();
+      await expect(first).toHaveAttribute('aria-pressed', 'true');
+      await expect(
+        inspectedFrames.getByText('Page 1', { exact: true }),
+      ).toBeVisible();
+      await inspection
+        .getByRole('button', { name: 'Reference 3, page 1: Hit', exact: true })
+        .click();
+      await expect(
+        inspection.getByText('Hit · Accessed frame 0.'),
+      ).toBeVisible();
+      await expect(inspection.getByText('No page was evicted.')).toBeVisible();
+      await inspection
+        .getByRole('button', {
+          name: 'Reference 6, page 5: Fault',
+          exact: true,
+        })
+        .click();
+      await expect(inspectedFrames.getByRole('listitem')).toHaveText([
+        'Frame 0Page 4',
+        'Frame 1Page 5Accessed frame · Fault',
+        'Frame 2Page 3',
+      ]);
+      for (const [label, value] of Object.entries({
+        'Cumulative hits': '2',
+        'Cumulative faults': '5',
+        'Cumulative evictions': '2',
+      })) {
+        await expect(
+          inspection
+            .locator('dl')
+            .filter({
+              has: page.locator('dt').getByText(label, { exact: true }),
+            })
+            .locator('dd .numeric-data'),
+        ).toHaveText(value);
+      }
+      await inspection
+        .getByRole('button', {
+          name: 'Reference 0, page 1: Fault',
+          exact: true,
+        })
+        .click();
+      await expect(
+        inspectedFrames.getByText('Empty', { exact: true }),
+      ).toHaveCount(2);
+      await inspection
+        .getByRole('button', { name: 'Inspect initial state', exact: true })
+        .click();
+      await expect(
+        inspectedFrames.getByText('Empty', { exact: true }),
+      ).toHaveCount(3);
+      await inspection
+        .getByRole('button', {
+          name: 'Reference 4, page 4: Fault',
+          exact: true,
+        })
+        .click();
+      await expect(inspection.getByText('Evicted page: 1.')).toBeVisible();
+      await expect(table.getByRole('cell')).toHaveText(['4', '5', '3']);
       await page.evaluate(async () => {
         window.scrollTo({ top: 0, behavior: 'instant' });
         await new Promise<void>((resolve) =>
@@ -74,7 +150,7 @@ for (const theme of ['light', 'dark']) {
         );
       });
       await page.screenshot({
-        path: `/private/tmp/kernellab-memory-${theme}-${width}.png`,
+        path: `/private/tmp/kernellab-memory-inspection-${theme}-${width}.png`,
         fullPage: true,
       });
       expect(
@@ -84,6 +160,7 @@ for (const theme of ['light', 'dark']) {
       ).toBe(true);
       await references.fill('1,,2');
       await expect(results).toHaveCount(0);
+      await expect(inspection).toHaveCount(0);
       await run.click();
       await expect(references).toHaveAttribute('aria-invalid', 'true');
       await expect(page.getByRole('alert')).toContainText(
@@ -129,12 +206,45 @@ for (const theme of ['light', 'dark']) {
         path: `/private/tmp/kernellab-memory-empty-${theme}-${width}.png`,
         fullPage: true,
       });
+      await expect(
+        inspection.getByText(
+          'This workload has no references. All frames are empty.',
+        ),
+      ).toBeVisible();
+      await expect(
+        inspectedFrames.getByText('Empty', { exact: true }),
+      ).toHaveCount(3);
       await frames.fill('9007199254740991');
       await references.fill('0\n1, 0');
       await algorithm.selectOption('clock');
       await run.click();
       await expect(table.getByRole('rowheader')).toHaveText(['0', '1']);
       await expect(table.getByRole('cell')).toHaveText(['0', '1']);
+      await expect(inspectedFrames.getByRole('listitem')).toHaveCount(12);
+      await inspection
+        .getByRole('button', {
+          name: 'Reference 0, page 0: Fault',
+          exact: true,
+        })
+        .click();
+      await expect(
+        inspectedFrames.getByText('Page 0', { exact: true }),
+      ).toBeVisible();
+      await page
+        .getByLabel('Frame page', { exact: true })
+        .fill('750599937895083');
+      await page
+        .getByRole('button', { name: 'Go to frame page', exact: true })
+        .click();
+      await expect(inspectedFrames.getByRole('listitem')).toHaveCount(7);
+      await expect(
+        page.getByRole('button', { name: 'Next frame page', exact: true }),
+      ).toBeDisabled();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
       expect(workers).toHaveLength(1);
       expect(wasm).toEqual([200]);
       expect(errors).toEqual([]);

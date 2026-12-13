@@ -16,6 +16,8 @@ type MemoryState = {
   revision: number;
   status: 'idle' | 'running';
   completed?: CompletedMemoryRun;
+  selectedReference: number | null;
+  selectReference: (index: number | null) => void;
   fields: FieldErrors;
   error?: { kind: 'input' | 'engine' | 'worker'; message: string };
   edit: (update: (draft: MemoryDraft) => MemoryDraft) => void;
@@ -33,11 +35,23 @@ export function createMemoryStore() {
     revision: 0,
     status: 'idle',
     fields: {},
+    selectedReference: null,
+    selectReference: (index) => {
+      const events = get().completed?.result.events;
+      if (
+        !events ||
+        (index !== null &&
+          (!Number.isInteger(index) || index < 0 || index >= events.length))
+      )
+        return;
+      set({ selectedReference: index });
+    },
     edit: (update) =>
       set((state) => ({
         draft: update(state.draft),
         revision: state.revision + 1,
         completed: undefined,
+        selectedReference: null,
         fields: {},
         error: undefined,
       })),
@@ -57,6 +71,7 @@ export function createMemoryStore() {
             message: 'Check the marked fields and run again.',
           },
           completed: undefined,
+          selectedReference: null,
         });
         return;
       }
@@ -65,6 +80,7 @@ export function createMemoryStore() {
       set({
         status: 'running',
         completed: undefined,
+        selectedReference: null,
         fields: {},
         error: undefined,
       });
@@ -79,6 +95,7 @@ export function createMemoryStore() {
           set({
             status: 'idle',
             completed: { configuration, result: outcome.result },
+            selectedReference: null,
           });
         else if (outcome.status === 'malformed')
           set({

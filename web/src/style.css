@@ -411,3 +411,49 @@ textarea.field-control {
 .cpu-timeline summary:hover {
   color: var(--accent-hover);
 }
+
+.memory-reference-strip,
+.memory-frames {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+.memory-reference-strip {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+}
+.memory-reference {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.memory-reference-hit {
+  border-style: dashed;
+}
+.memory-frames {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+}
+.memory-frame {
+  border: 2px solid var(--border);
+  padding: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.memory-frame-accessed {
+  border-color: var(--accent);
+}
+.memory-frame-accessed.memory-reference-hit {
+  border-style: dashed;
+}
+.memory-page-jump {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.memory-page-jump .form-field {
+  flex: 1 1 10rem;
+  max-width: 16rem;
+  min-width: 0;
+}
+.memory-page-jump > .button {
+  margin-top: 1.75rem;
+}
