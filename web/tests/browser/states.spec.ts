@@ -125,11 +125,6 @@ for (const theme of ['light', 'dark']) {
     const select = page.getByRole('combobox', { name: 'Theme' });
     await select.selectOption(theme);
     for (const [label, description] of [
-      ['CPU Scheduling', 'CPU scheduling simulations are not yet available.'],
-      [
-        'Page Replacement',
-        'Page replacement simulations are not yet available.',
-      ],
       ['Experiments', 'Experiments are not yet available.'],
       ['Saved Experiments', 'Saved experiments are not yet available.'],
     ]) {

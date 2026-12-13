@@ -184,10 +184,6 @@ for (const theme of ['light', 'dark']) {
         await expect(page.getByLabel('Scheduling algorithm')).toHaveValue(
           cpuExampleConfigurations[example.id].algorithm.type,
         );
-        await page.screenshot({
-          path: `/private/tmp/kernellab-example-${example.id}-${theme}-${width}.png`,
-          fullPage: true,
-        });
         await page.getByRole('button', { name: 'Run simulation' }).click();
         await expect(
           page.getByRole('region', { name: 'Completed-run metrics' }),

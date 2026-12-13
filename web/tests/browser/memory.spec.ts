@@ -149,10 +149,6 @@ for (const theme of ['light', 'dark']) {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         );
       });
-      await page.screenshot({
-        path: `/private/tmp/kernellab-memory-inspection-${theme}-${width}.png`,
-        fullPage: true,
-      });
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
@@ -173,10 +169,6 @@ for (const theme of ['light', 'dark']) {
       await expect(frames).toHaveAccessibleDescription(
         'Enter a frame count greater than zero.',
       );
-      await page.screenshot({
-        path: `/private/tmp/kernellab-memory-error-${theme}-${width}.png`,
-        fullPage: true,
-      });
       await frames.fill('3');
       await run.click();
       await expect(results).toBeVisible();
@@ -202,10 +194,6 @@ for (const theme of ['light', 'dark']) {
           'No frames are occupied because no pages were referenced.',
         ),
       ).toBeVisible();
-      await page.screenshot({
-        path: `/private/tmp/kernellab-memory-empty-${theme}-${width}.png`,
-        fullPage: true,
-      });
       await expect(
         inspection.getByText(
           'This workload has no references. All frames are empty.',
@@ -338,10 +326,6 @@ for (const theme of ['light', 'dark']) {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         );
       });
-      await page.screenshot({
-        path: `/private/tmp/kernellab-clock-${theme}-${width}.png`,
-        fullPage: true,
-      });
       await inspection
         .getByRole('button', {
           name: 'Reference 6, page 5: Fault',
@@ -397,8 +381,19 @@ for (const theme of ['light', 'dark']) {
         exact: true,
       });
       await previous.focus();
-      await page.keyboard.press('Enter');
       await expect(previous).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(previous).toBeDisabled();
+      await expect(frames.getByRole('listitem')).toHaveCount(12);
+      await expect(frames.getByRole('listitem').first()).toContainText(
+        'Frame 0',
+      );
+      await expect(frames.getByRole('listitem').last()).toContainText(
+        'Frame 11',
+      );
+      await expect(
+        page.getByRole('button', { name: 'Next frame page', exact: true }),
+      ).toBeEnabled();
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
