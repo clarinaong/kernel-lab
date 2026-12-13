@@ -7,6 +7,7 @@ import type {
   MemoryRunResult,
 } from '../types/generated/inputs';
 import type {
+  ExecutionControl,
   GenerationKind,
   GenerationOperations,
   CpuValidationResult,
@@ -26,13 +27,56 @@ type Pending = (
   | { kind: 'executeCpu'; resolve: (result: CpuRunResult) => void }
   | { kind: 'cpu'; resolve: (result: CpuValidationResult) => void }
   | { kind: 'memory'; resolve: (result: MemoryValidationResult) => void }
-) & { reject: (error: Error) => void };
+) & { reject: (error: Error) => void; control?: ExecutionControl };
+
+export class ExecutionCancelledError extends Error {
+  constructor() {
+    super('Execution cancelled.');
+    this.name = 'ExecutionCancelledError';
+  }
+}
+// Bound all requests, including calls waiting for worker initialization.
+export const MAX_PENDING_REQUESTS = 8;
+// A conservative acknowledgement deadline; timeout confirms disposal by terminating
+// the worker. Exported for deterministic timer tests, not a runtime prediction.
+export const CANCELLATION_TIMEOUT_MS = 500;
 
 /** Own one worker explicitly; call dispose when its owner no longer needs it. */
 export class ValidationWorkerClient {
   private readonly worker: Worker;
   private readonly pending = new Map<string, Pending>();
   private stopped: Error | undefined;
+  private readonly cancellations = new Map<
+    string,
+    { resolve: () => void; timer: ReturnType<typeof setTimeout> }
+  >();
+  isDisposed(): boolean {
+    return this.stopped !== undefined;
+  }
+  cancelExecutions(comparisonId?: string): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    if (this.cancellations.size >= MAX_PENDING_REQUESTS) {
+      this.stop(new ExecutionCancelledError());
+      return Promise.resolve();
+    }
+    const id = crypto.randomUUID();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.stop(new ExecutionCancelledError());
+        // Terminating the worker confirms disposal even if it could not acknowledge.
+      }, CANCELLATION_TIMEOUT_MS);
+      this.cancellations.set(id, { resolve, timer });
+      try {
+        this.worker.postMessage({
+          id,
+          kind: 'cancel',
+          comparisonId,
+        } satisfies ValidationRequest);
+      } catch {
+        this.stop(new ExecutionCancelledError());
+      }
+    });
+  }
 
   constructor() {
     this.worker = new Worker(
@@ -61,18 +105,28 @@ export class ValidationWorkerClient {
   executeCpu(
     input: CpuWorkload,
     options: CpuExecutionOptions,
+    control?: ExecutionControl,
   ): Promise<CpuRunResult> {
     return new Promise((resolve, reject) => {
-      this.send({ kind: 'executeCpu', resolve, reject }, input, options);
+      this.send(
+        { kind: 'executeCpu', resolve, reject, control },
+        input,
+        options,
+      );
     });
   }
 
   executeMemory(
     input: MemoryWorkload,
     options: MemoryExecutionOptions,
+    control?: ExecutionControl,
   ): Promise<MemoryRunResult> {
     return new Promise((resolve, reject) => {
-      this.send({ kind: 'executeMemory', resolve, reject }, input, options);
+      this.send(
+        { kind: 'executeMemory', resolve, reject, control },
+        input,
+        options,
+      );
     });
   }
 
@@ -129,6 +183,10 @@ export class ValidationWorkerClient {
       pending.reject(this.stopped);
       return;
     }
+    if (this.pending.size >= MAX_PENDING_REQUESTS) {
+      pending.reject(new Error('Worker pending-request limit exceeded.'));
+      return;
+    }
     const id = crypto.randomUUID();
     let request: ValidationRequest;
     if (pending.kind === 'executeCpu' || pending.kind === 'executeMemory') {
@@ -140,7 +198,20 @@ export class ValidationWorkerClient {
         );
         return;
       }
-      request = { id, kind: pending.kind, input, options };
+      request = {
+        id,
+        kind: pending.kind,
+        input,
+        options,
+        ...(pending.control
+          ? {
+              context: {
+                comparisonId: pending.control.comparisonId,
+                jobId: pending.control.jobId,
+              },
+            }
+          : {}),
+      };
     } else {
       request = { id, kind: pending.kind, input };
     }
@@ -155,9 +226,30 @@ export class ValidationWorkerClient {
 
   private onMessage = (event: MessageEvent<ValidationResponse>): void => {
     const response = event.data;
+    if (response.status === 'acknowledged') {
+      const cancellation = this.cancellations.get(response.id);
+      if (cancellation) {
+        clearTimeout(cancellation.timer);
+        this.cancellations.delete(response.id);
+        cancellation.resolve();
+      }
+      return;
+    }
     const pending = this.pending.get(response.id);
     if (!pending) return;
+    if (response.status === 'progress') {
+      if (
+        pending.control?.comparisonId === response.context.comparisonId &&
+        pending.control.jobId === response.context.jobId
+      )
+        pending.control.onProgress(response.progress);
+      return;
+    }
     this.pending.delete(response.id);
+    if (response.status === 'cancelled') {
+      pending.reject(new ExecutionCancelledError());
+      return;
+    }
     if (response.status === 'failure') {
       pending.reject(
         new Error(
@@ -229,5 +321,10 @@ export class ValidationWorkerClient {
     this.worker.terminate();
     for (const pending of this.pending.values()) pending.reject(error);
     this.pending.clear();
+    for (const cancellation of this.cancellations.values()) {
+      clearTimeout(cancellation.timer);
+      cancellation.resolve();
+    }
+    this.cancellations.clear();
   }
 }

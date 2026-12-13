@@ -4,6 +4,7 @@
 //! not unsigned integers. Call [`MemoryWorkload::validate`] afterward for semantic
 //! validation. [`execute_fifo`] validates inputs and executes FIFO without browser APIs.
 
+use crate::session::{ExecutionPhase, ExecutionSession, Work};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
@@ -84,6 +85,19 @@ impl MemoryWorkload {
     /// are valid for every policy. Only the safe-integer range and positive frame
     /// count are checked; execution allocation failures are reported separately.
     pub fn validate(&self) -> Result<(), Vec<ValidationError>> {
+        let work = Work::new(0, None);
+        let errors = crate::session::finish(work.clone(), self.validate_cooperative(&work))
+            .expect("unlimited validation");
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+    async fn validate_cooperative(
+        &self,
+        work: &Work,
+    ) -> Result<Vec<ValidationError>, ExecutionError> {
         let mut errors = Vec::new();
         let frame_code = if self.frame_count == 0 {
             Some(ValidationCode::MustBePositive)
@@ -99,6 +113,9 @@ impl MemoryWorkload {
             });
         }
         for (index, page) in self.references.iter().enumerate() {
+            work.unit()
+                .await
+                .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
             if *page > MAX_SAFE_INTEGER {
                 errors.push(ValidationError {
                     field: format!("/references/{index}"),
@@ -106,11 +123,7 @@ impl MemoryWorkload {
                 });
             }
         }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors)
-        }
+        Ok(errors)
     }
 }
 
@@ -377,7 +390,35 @@ pub fn execute_memory_with_limits(
 fn execute_memory_internal(
     workload: &MemoryWorkload,
     options: MemoryExecutionOptions,
+    limits: Option<MemoryExecutionLimits>,
+) -> Result<MemoryExecutionResult, ExecutionError> {
+    let work = Work::new(workload.references.len() as u64, None);
+    crate::session::finish(
+        work.clone(),
+        execute_memory_cooperative(workload, options, limits, &work),
+    )
+}
+
+/// Owned resumable execution. Work limits include preprocessing and Clock scans;
+/// legacy policy/output limits remain independently enforced.
+pub fn memory_session(
+    workload: MemoryWorkload,
+    options: MemoryExecutionOptions,
+    limits: Option<MemoryExecutionLimits>,
+    work_limit: Option<u64>,
+) -> ExecutionSession<MemoryExecutionResult, ExecutionError> {
+    let work = Work::new(workload.references.len() as u64, work_limit);
+    let inside = work.clone();
+    ExecutionSession::new(work, async move {
+        execute_memory_cooperative(&workload, options, limits, &inside).await
+    })
+}
+
+async fn execute_memory_cooperative(
+    workload: &MemoryWorkload,
+    options: MemoryExecutionOptions,
     mut limits: Option<MemoryExecutionLimits>,
+    work: &Work,
 ) -> Result<MemoryExecutionResult, ExecutionError> {
     let reference_count = u64::try_from(workload.references.len())
         .map_err(|_| ExecutionError::ArithmeticOverflow {})?;
@@ -390,9 +431,10 @@ fn execute_memory_internal(
             limits.records(workload.references.len())?;
         }
     }
-    workload
-        .validate()
-        .map_err(|errors| ExecutionError::InvalidInput { errors })?;
+    let errors = workload.validate_cooperative(work).await?;
+    if !errors.is_empty() {
+        return Err(ExecutionError::InvalidInput { errors });
+    }
     let count = u64::try_from(workload.references.len())
         .ok()
         .filter(|n| *n <= MAX_SAFE_INTEGER)
@@ -422,9 +464,18 @@ fn execute_memory_internal(
         next_uses
             .try_reserve(workload.references.len())
             .map_err(|_| ExecutionError::AllocationFailed {})?;
-        next_uses.resize(workload.references.len(), u64::MAX);
+        for _ in &workload.references {
+            work.unit()
+                .await
+                .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+            next_uses.push(u64::MAX);
+        }
         let mut future = HashMap::new();
         for (index, &page) in workload.references.iter().enumerate().rev() {
+            work.unit()
+                .await
+                .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+            work.preprocessed();
             next_uses[index] = future.get(&page).copied().unwrap_or(u64::MAX);
             future
                 .try_reserve(1)
@@ -440,7 +491,11 @@ fn execute_memory_internal(
     let mut recency = BTreeSet::new();
     let mut last_access = HashMap::new();
     let mut metrics = MemoryMetrics::default();
+    work.phase(ExecutionPhase::Execution);
     for (index, &page) in workload.references.iter().enumerate() {
+        work.unit()
+            .await
+            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
         let reference_index =
             u64::try_from(index).map_err(|_| ExecutionError::ArithmeticOverflow {})?;
         let hand_before = clock_state.hand;
@@ -475,6 +530,9 @@ fn execute_memory_internal(
             } else {
                 let (victim, frame_index) = if clock {
                     loop {
+                        work.unit()
+                            .await
+                            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
                         if let Some(limits) = &mut limits {
                             limits.work(1)?;
                         }
@@ -586,6 +644,7 @@ fn execute_memory_internal(
                 clock_state.hand = advance_hand(frame_index, workload.frame_count)?;
             }
         }
+        work.completed();
         collect_event(&mut events, || MemoryEvent {
             reference_index,
             page,
@@ -600,6 +659,7 @@ fn execute_memory_internal(
             }),
         });
     }
+    work.phase(ExecutionPhase::Finalizing);
     metrics.processed_references = count;
     if count != 0 {
         metrics.hit_rate = metrics.hits as f64 / count as f64;

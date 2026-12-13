@@ -411,3 +411,36 @@ fn memory_execution_errors_and_policy_work_limits_are_structured() {
         );
     }
 }
+
+#[wasm_bindgen_test]
+fn sessions_are_bounded_disposable_and_match_one_shot() {
+    let workload = js_sys::eval("({algorithm:{type:'optimal'},frameCount:3,references:Array.from({length:1000},(_,i)=>i%20)})").unwrap();
+    let options = js_sys::eval("({outputMode:'summary'})").unwrap();
+    let expected = shape(
+        kernellab_wasm::execute_memory(
+            workload.clone().unchecked_into(),
+            options.clone().unchecked_into(),
+        )
+        .into(),
+    );
+    let mut session = kernellab_wasm::MemoryExecutionSession::new(
+        workload.unchecked_into(),
+        options.unchecked_into(),
+    );
+    let first = shape(session.advance(1).into());
+    assert_eq!(first["result"], Value::Null);
+    assert_eq!(first["progress"]["workUnits"], 1);
+    let mut previous = 1;
+    loop {
+        let update = shape(session.advance(100000).into());
+        let units = update["progress"]["workUnits"].as_u64().unwrap();
+        assert!(units - previous <= 256);
+        previous = units;
+        if !update["result"].is_null() {
+            assert_eq!(update["result"], expected);
+            break;
+        }
+    }
+    session.dispose();
+    assert!(shape(session.advance(1).into())["result"].is_null());
+}

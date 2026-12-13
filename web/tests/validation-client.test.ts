@@ -66,13 +66,16 @@ describe('ValidationWorkerClient', () => {
     const anotherCpu = client.validateCpuInput({ cpu: 2 });
     const [first, second, third] = worker.requests;
     expect(new Set(worker.requests.map(({ id }) => id)).size).toBe(3);
-    expect(worker.requests.map(({ kind, input }) => ({ kind, input }))).toEqual(
-      [
-        { kind: 'cpu', input: { cpu: 1 } },
-        { kind: 'memory', input: { memory: 1 } },
-        { kind: 'cpu', input: { cpu: 2 } },
-      ],
-    );
+    expect(
+      worker.requests.map((request) => ({
+        kind: request.kind,
+        input: 'input' in request ? request.input : undefined,
+      })),
+    ).toEqual([
+      { kind: 'cpu', input: { cpu: 1 } },
+      { kind: 'memory', input: { memory: 1 } },
+      { kind: 'cpu', input: { cpu: 2 } },
+    ]);
     const invalid = {
       status: 'invalid',
       errors: [{ field: '/processes/0/id', code: 'BlankIdentifier' }],
@@ -523,7 +526,8 @@ test('generation methods correlate requests, expected errors and mixed execution
       request.kind === 'executeCpu' ||
       request.kind === 'executeMemory' ||
       request.kind === 'cpu' ||
-      request.kind === 'memory'
+      request.kind === 'memory' ||
+      request.kind === 'cancel'
     )
       throw new Error('Expected generation');
     worker.respond({
@@ -577,4 +581,123 @@ test.each([
       result: validCpu,
     });
   await rejected;
+});
+
+test('progress is correlated without settling the execution, and terminal messages always settle it', async () => {
+  const onProgress = vi.fn();
+  const promise = client.executeMemory(
+    { algorithm: { type: 'optimal' }, frameCount: 3, references: [1, 2, 3] },
+    { outputMode: 'summary' },
+    { comparisonId: 'comparison', jobId: 'optimal', onProgress },
+  );
+  const id = worker.requests[0].id;
+  const progress = {
+    phase: 'preprocessing' as const,
+    completed: 0,
+    total: 3,
+    preprocessed: 1,
+    workUnits: 4,
+  };
+  worker.respond({
+    id,
+    status: 'progress',
+    context: { comparisonId: 'old', jobId: 'optimal' },
+    progress,
+  });
+  expect(onProgress).not.toHaveBeenCalled();
+  worker.respond({
+    id,
+    status: 'progress',
+    context: { comparisonId: 'comparison', jobId: 'optimal' },
+    progress,
+  });
+  expect(onProgress).toHaveBeenCalledWith(progress);
+  worker.respond({
+    id,
+    status: 'success',
+    kind: 'executeMemory',
+    result: { status: 'failed', error: { type: 'executionLimitExceeded' } },
+  });
+  expect((await promise).status).toBe('failed');
+  worker.respond({
+    id,
+    status: 'progress',
+    context: { comparisonId: 'comparison', jobId: 'optimal' },
+    progress,
+  });
+  expect(onProgress).toHaveBeenCalledTimes(1);
+});
+
+test('cancellation waits for acknowledgement, discards late results, and leaves the worker reusable', async () => {
+  const execution = client.executeCpu(
+    { algorithm: { type: 'fcfs' }, processes: [], contextSwitchOverhead: 0 },
+    { outputMode: 'summary' },
+  );
+  const rejected = expect(execution).rejects.toThrow('cancelled');
+  let acknowledged = false;
+  const cancellation = client.cancelExecutions().then(() => {
+    acknowledged = true;
+  });
+  const [run, cancel] = worker.requests;
+  expect(acknowledged).toBe(false);
+  worker.respond({ id: run.id, status: 'cancelled' });
+  await rejected;
+  expect(acknowledged).toBe(false);
+  worker.respond({ id: cancel.id, status: 'acknowledged', kind: 'cancel' });
+  await cancellation;
+  expect(acknowledged).toBe(true);
+  expect(worker.terminate).not.toHaveBeenCalled();
+  const fresh = client.validateCpuInput({});
+  const next = worker.requests.at(-1)!;
+  worker.respond({
+    id: next.id,
+    kind: 'cpu',
+    status: 'success',
+    result: validCpu,
+  });
+  expect(await fresh).toEqual(validCpu);
+});
+
+test('cancellation timeout terminates the worker and a fresh client can restart', async () => {
+  vi.useFakeTimers();
+  try {
+    const execution = client.executeMemory(
+      { algorithm: { type: 'fifo' }, references: [1], frameCount: 1 },
+      { outputMode: 'summary' },
+    );
+    const rejected = expect(execution).rejects.toThrow('cancelled');
+    const cancellation = client.cancelExecutions();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(worker.terminate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await cancellation;
+    await rejected;
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+    expect(client.isDisposed()).toBe(true);
+    const fresh = new ValidationWorkerClient();
+    const next = TestWorker.instances.at(-1)!;
+    const pending = fresh.validateCpuInput({});
+    next.respond({
+      id: next.requests[0].id,
+      kind: 'cpu',
+      status: 'success',
+      result: validCpu,
+    });
+    expect(await pending).toEqual(validCpu);
+    fresh.dispose();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('client pending requests are bounded before posting to the worker', async () => {
+  const pending = Array.from({ length: 8 }, () =>
+    client.validateCpuInput({}).catch((error) => error),
+  );
+  await expect(client.validateCpuInput({})).rejects.toThrow(
+    'pending-request limit',
+  );
+  expect(worker.requests).toHaveLength(8);
+  client.dispose();
+  await Promise.all(pending);
 });

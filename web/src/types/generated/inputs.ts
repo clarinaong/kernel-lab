@@ -1,5 +1,15 @@
 // Generated file; do not edit manually.
 
+export type ExecutionProgress = { phase: ExecutionPhase, completed: number, total: number, preprocessed: number, workUnits: number, };
+
+export type ExecutionPhase = "preprocessing" | "execution" | "finalizing";
+
+/**
+ * A compact update. Only the terminal update contains the final engine result.
+ */
+
+export type SessionUpdate<T> = { progress: ExecutionProgress, result: T | null, };
+
 /**
  * One process, retaining its identifier exactly as supplied.
  */

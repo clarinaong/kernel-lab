@@ -43,6 +43,8 @@ if (mode === 'build') {
       require.resolve('typescript/bin/tsc'),
       '--noEmit',
       '--strict',
+      '--lib',
+      'ES2022,DOM,ESNext.Disposable',
       '--target',
       'ES2022',
       '--module',

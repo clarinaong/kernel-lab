@@ -1,3 +1,4 @@
+import type { ExecutionProgress } from '../types/generated/inputs';
 import {
   initialCpuGenerator,
   initialMemoryGenerator,
@@ -46,7 +47,8 @@ type PolicyName = Policy | MemoryDraft['policy'];
 export type Row = {
   policy: PolicyName;
   label: string;
-  status: 'queued' | 'running' | 'completed' | 'failed' | 'not run';
+  status:
+    'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'not run';
   error?: string;
   cpu?: AggregateMetrics;
   memory?: MemoryMetrics;
@@ -60,7 +62,10 @@ export type Comparison = {
   revision: number;
   snapshot: Snapshot;
   rows: Row[];
-  status: 'running' | 'success' | 'partial failure';
+  status:
+    'running' | 'cancelling' | 'cancelled' | 'success' | 'partial failure';
+  progress?: ExecutionProgress;
+  activeJob?: string;
 };
 type Configuration<D, G> = {
   inputMode: 'manual' | 'generated';
@@ -90,8 +95,12 @@ type State = {
   editMemory: (draft: MemoryDraft) => void;
   select: (module: Module, selected: PolicyName[]) => void;
   run: (
-    client: Pick<ValidationWorkerClient, 'executeCpu' | 'executeMemory'>,
+    client: Pick<
+      ValidationWorkerClient,
+      'executeCpu' | 'executeMemory' | 'cancelExecutions'
+    >,
   ) => Promise<void>;
+  cancel: () => Promise<void>;
   abandon: () => void;
 };
 
@@ -104,8 +113,11 @@ function freeze<T>(value: T): T {
   }
   return value;
 }
+export const MAX_COMPARISON_JOBS = 5;
 function snapshot(state: State): Snapshot | string {
   const config = state[state.module];
+  if (config.selected.length > MAX_COMPARISON_JOBS)
+    return 'Comparison job limit exceeded (at most 5 algorithms).';
   if (config.selected.length < 2) return 'Select at least two algorithms.';
   const generated =
     config.inputMode === 'generated' ? config.materialized : undefined;
@@ -160,6 +172,7 @@ export function createExperimentStore() {
   let generation = 0;
   let generationEpoch = 0;
   let activeId: string | undefined;
+  let stopActive: (() => Promise<void>) | undefined;
   return createStore<State>((set, get) => ({
     module: 'cpu',
     cpu: {
@@ -184,6 +197,7 @@ export function createExperimentStore() {
     switchModule(module) {
       const current = get();
       if (current.module === module) return;
+      void stopActive?.();
       generation++;
       generationEpoch++;
       const previous = current[current.module];
@@ -193,13 +207,15 @@ export function createExperimentStore() {
         [current.module]: {
           ...previous,
           comparison:
-            previous.comparison?.status === 'running'
+            previous.comparison?.status === 'running' ||
+            previous.comparison?.status === 'cancelling'
               ? undefined
               : previous.comparison,
         },
       });
     },
     editCpu(draft) {
+      void stopActive?.();
       const config = get().cpu;
       if (get().module === 'cpu') generation++;
       set({
@@ -213,6 +229,7 @@ export function createExperimentStore() {
       });
     },
     editMemory(draft) {
+      void stopActive?.();
       const config = get().memory;
       if (get().module === 'memory') generation++;
       set({
@@ -226,6 +243,7 @@ export function createExperimentStore() {
       });
     },
     select(module, selected) {
+      void stopActive?.();
       const config = get()[module];
       if (get().module === module) generation++;
       set({
@@ -242,6 +260,7 @@ export function createExperimentStore() {
       const module = get().module;
       const config = get()[module];
       if (config.inputMode === inputMode) return;
+      void stopActive?.();
       generation++;
       generationEpoch++;
       set({
@@ -256,6 +275,7 @@ export function createExperimentStore() {
       });
     },
     editCpuGenerator(generator) {
+      void stopActive?.();
       generationEpoch++;
       if (get().module === 'cpu') generation++;
       const config = get().cpu;
@@ -275,6 +295,7 @@ export function createExperimentStore() {
       });
     },
     editMemoryGenerator(generator) {
+      void stopActive?.();
       generationEpoch++;
       if (get().module === 'memory') generation++;
       const config = get().memory;
@@ -393,7 +414,12 @@ export function createExperimentStore() {
         }
       }
     },
+    async cancel() {
+      await stopActive?.();
+    },
     abandon() {
+      void stopActive?.();
+      stopActive = undefined;
       generation++;
       generationEpoch++;
       activeId = undefined;
@@ -404,7 +430,8 @@ export function createExperimentStore() {
         [state.module]: {
           ...state[state.module],
           comparison:
-            state[state.module].comparison?.status === 'running'
+            state[state.module].comparison?.status === 'running' ||
+            state[state.module].comparison?.status === 'cancelling'
               ? undefined
               : state[state.module].comparison,
         },
@@ -445,7 +472,8 @@ export function createExperimentStore() {
         generation === token &&
         get().module === module &&
         get()[module].revision === revision &&
-        get()[module].comparison?.id === id;
+        get()[module].comparison?.id === id &&
+        comparison.status === 'running';
       const publish = () =>
         set({
           [module]: {
@@ -453,21 +481,62 @@ export function createExperimentStore() {
             comparison: { ...comparison, rows: [...comparison.rows] },
           },
         });
+      let cancellation: Promise<void> | undefined;
+      stopActive = () => {
+        if (cancellation) return cancellation;
+        comparison.status = 'cancelling';
+        if (get()[module].comparison?.id === id) publish();
+        cancellation = client.cancelExecutions(id).then(() => {
+          for (const row of comparison.rows) {
+            if (row.status === 'running') row.status = 'cancelled';
+            if (row.status === 'queued') row.status = 'not run';
+          }
+          comparison.status = 'cancelled';
+          comparison.progress = undefined;
+          if (get()[module].comparison?.id === id) publish();
+          if (activeId === id) {
+            activeId = undefined;
+            stopActive = undefined;
+            set({ busy: false });
+          }
+        });
+        return cancellation;
+      };
       try {
         for (let i = 0; i < workload.inputs.length; i++) {
           if (!current()) return;
           const row = comparison.rows[i];
           row.status = 'running';
+          comparison.activeJob = row.policy;
+          comparison.progress = undefined;
           publish();
+          const control = {
+            comparisonId: id,
+            jobId: row.policy,
+            onProgress: (progress: ExecutionProgress) => {
+              if (current() && comparison.activeJob === row.policy) {
+                comparison.progress = progress;
+                publish();
+              }
+            },
+          };
           try {
             const response =
               workload.module === 'cpu'
-                ? await client.executeCpu(workload.inputs[i], {
-                    outputMode: 'summary',
-                  })
-                : await client.executeMemory(workload.inputs[i], {
-                    outputMode: 'summary',
-                  });
+                ? await client.executeCpu(
+                    workload.inputs[i],
+                    {
+                      outputMode: 'summary',
+                    },
+                    control,
+                  )
+                : await client.executeMemory(
+                    workload.inputs[i],
+                    {
+                      outputMode: 'summary',
+                    },
+                    control,
+                  );
             if (!current()) return;
             if (response.status === 'completed') {
               row.status = 'completed';
@@ -482,7 +551,9 @@ export function createExperimentStore() {
                   ? response.error.message
                   : response.error.type === 'invalidInput'
                     ? `Invalid input: ${response.error.errors.map((error) => `${error.field}: ${error.code}`).join('; ')}`
-                    : response.error.type;
+                    : response.error.type === 'executionLimitExceeded'
+                      ? 'Execution limit exceeded (processing work or retained output). Reduce the workload or adjust policy settings.'
+                      : response.error.type;
             }
           } catch (error) {
             if (!current()) return;
@@ -493,6 +564,8 @@ export function createExperimentStore() {
             break;
           }
           publish();
+          // Give controls a task boundary between jobs as well as between chunks.
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
         }
         if (current()) {
           comparison.status = comparison.rows.every(
@@ -503,10 +576,11 @@ export function createExperimentStore() {
           publish();
         }
       } finally {
-        // An obsolete job still occupies the worker until its response arrives.
-        // Do not describe invalidation as cancelling that computation.
-        if (activeId === id) {
+        // A cancelling comparison owns the slot until disposal is acknowledged.
+        // An obsolete completion must not release a newer comparison’s slot.
+        if (activeId === id && !cancellation) {
           activeId = undefined;
+          stopActive = undefined;
           set({ busy: false });
         }
       }

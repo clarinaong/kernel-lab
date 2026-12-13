@@ -4,6 +4,7 @@
 //! validation. Call [`CpuWorkload::validate`] before using a workload. All times are
 //! integer simulated ticks, independent of wall-clock time and browser APIs.
 
+use crate::session::{ExecutionPhase, ExecutionSession, Work};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet, VecDeque};
 use std::iter::Peekable;
@@ -146,11 +147,25 @@ fn check_time(errors: &mut Vec<ValidationError>, field: String, value: u64, posi
 
 // Shared process validation for supplied and generated CPU inputs.
 pub(crate) fn validate_processes(processes: &[ProcessInput]) -> Vec<ValidationError> {
+    let work = Work::new(0, None);
+    crate::session::finish(
+        work.clone(),
+        validate_processes_cooperative(processes, &work),
+    )
+    .expect("unlimited validation")
+}
+async fn validate_processes_cooperative(
+    processes: &[ProcessInput],
+    work: &Work,
+) -> Result<Vec<ValidationError>, ExecutionError> {
     let mut errors = Vec::new();
     let mut ids = HashSet::new();
     let mut total = Some(0_u64);
 
     for (index, process) in processes.iter().enumerate() {
+        work.unit()
+            .await
+            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
         let field = format!("/processes/{index}/id");
         if process.id.trim().is_empty() {
             errors.push(ValidationError {
@@ -185,7 +200,7 @@ pub(crate) fn validate_processes(processes: &[ProcessInput]) -> Vec<ValidationEr
             code: ValidationCode::TotalBurstExceedsMaxSafeInteger,
         });
     }
-    errors
+    Ok(errors)
 }
 
 impl CpuWorkload {
@@ -198,7 +213,20 @@ impl CpuWorkload {
     /// Burst totals use checked addition even when individual bursts are invalid.
     /// This input validation does not replace future runtime overflow checks.
     pub fn validate(&self) -> Result<(), Vec<ValidationError>> {
-        let mut errors = validate_processes(&self.processes);
+        let work = Work::new(0, None);
+        let errors = crate::session::finish(work.clone(), self.validate_cooperative(&work))
+            .expect("unlimited validation");
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+    async fn validate_cooperative(
+        &self,
+        work: &Work,
+    ) -> Result<Vec<ValidationError>, ExecutionError> {
+        let mut errors = validate_processes_cooperative(&self.processes, work).await?;
         check_time(
             &mut errors,
             "/contextSwitchOverhead".into(),
@@ -224,6 +252,9 @@ impl CpuWorkload {
                     });
                 }
                 for (index, quantum) in time_quantums.iter().enumerate() {
+                    work.unit()
+                        .await
+                        .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
                     check_time(
                         &mut errors,
                         format!("/algorithm/timeQuantums/{index}"),
@@ -241,11 +272,7 @@ impl CpuWorkload {
                 }
             }
         }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors)
-        }
+        Ok(errors)
     }
 }
 
@@ -479,7 +506,7 @@ pub struct CpuExecutionResult {
 /// Resource limits independent of scheduling policy and simulated time.
 /// Steps count dispatch loops, running boundaries, arrival admissions, and boost
 /// queue visits/resets (also in summary mode), plus trace inspection queue enumeration.
-/// Records count events, intervals, and inspection state/queue entries.
+/// Records count events, intervals, boost queue identifiers, and inspection state/queue entries.
 #[derive(Debug, Clone, Copy)]
 pub struct CpuExecutionLimits {
     pub scheduling_steps: u64,
@@ -488,6 +515,7 @@ pub struct CpuExecutionLimits {
 
 // Build history only inside the collection gate, including identifier clones.
 struct TraceCollector {
+    work: Work,
     history: Option<CpuTrace>,
     limits: Option<CpuExecutionLimits>,
     #[cfg(test)]
@@ -497,6 +525,7 @@ struct TraceCollector {
 impl TraceCollector {
     fn new(mode: CpuOutputMode) -> Self {
         Self {
+            work: Work::new(0, None),
             limits: None,
             history: match mode {
                 CpuOutputMode::Trace => Some(CpuTrace::default()),
@@ -507,7 +536,11 @@ impl TraceCollector {
         }
     }
 
-    fn step(&mut self) -> Result<(), ExecutionError> {
+    async fn step(&mut self) -> Result<(), ExecutionError> {
+        self.work
+            .unit()
+            .await
+            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
         if let Some(limits) = &mut self.limits {
             limits.scheduling_steps = limits
                 .scheduling_steps
@@ -524,9 +557,17 @@ impl TraceCollector {
                 self.collections += 1;
             }
             let before = history.events.len() + history.intervals.len();
+            let event_start = history.events.len();
             build(history);
             if let Some(limits) = &mut self.limits {
-                let added = history.events.len() + history.intervals.len() - before;
+                let added = history.events.len() + history.intervals.len() - before
+                    + history.events[event_start..]
+                        .iter()
+                        .map(|event| match event {
+                            CpuEvent::PriorityBoost { queue_order, .. } => queue_order.len(),
+                            _ => 0,
+                        })
+                        .sum::<usize>();
                 limits.trace_records = limits
                     .trace_records
                     .checked_sub(added)
@@ -654,23 +695,38 @@ fn process_metrics(
     })
 }
 
-fn latency_metrics(mut samples: Vec<u64>) -> Result<LatencyMetrics, ExecutionError> {
+async fn latency_metrics(
+    mut samples: Vec<u64>,
+    work: &Work,
+) -> Result<LatencyMetrics, ExecutionError> {
     if samples.is_empty() {
         return Ok(LatencyMetrics::default());
     }
     let invalid = || ExecutionError::InvalidAggregateState {};
-    let sum = samples.iter().try_fold(0_u128, |sum, &sample| {
+    let mut sum = 0_u128;
+    let mut sorted = BinaryHeap::new();
+    for &sample in &samples {
+        work.unit()
+            .await
+            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
         if sample > MAX_SAFE_INTEGER {
             return Err(invalid());
         }
-        sum.checked_add(u128::from(sample)).ok_or_else(invalid)
-    })?;
+        sum = sum.checked_add(u128::from(sample)).ok_or_else(invalid)?;
+        sorted.push(Reverse(sample));
+    }
     let count = samples.len() as u128;
     let mean = sum as f64 / count as f64;
     if !mean.is_finite() {
         return Err(invalid());
     }
-    samples.sort_unstable();
+    samples.clear();
+    while let Some(Reverse(sample)) = sorted.pop() {
+        work.unit()
+            .await
+            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+        samples.push(sample);
+    }
     let percentile = |percent: u128| -> Result<u64, ExecutionError> {
         let rank = count
             .checked_mul(percent)
@@ -687,12 +743,13 @@ fn latency_metrics(mut samples: Vec<u64>) -> Result<LatencyMetrics, ExecutionErr
     })
 }
 
-fn aggregate_metrics(
+async fn aggregate_metrics_cooperative(
     workload: &CpuWorkload,
     metrics: &[ProcessMetrics],
     total_duration: u64,
     context_switch_time: u64,
     context_switch_count: u64,
+    work: &Work,
 ) -> Result<AggregateMetrics, ExecutionError> {
     let invalid = || ExecutionError::InvalidAggregateState {};
     let completed_processes = u64::try_from(metrics.len()).map_err(|_| invalid())?;
@@ -705,10 +762,15 @@ fn aggregate_metrics(
     {
         return Err(invalid());
     }
-    let busy = workload.processes.iter().try_fold(0_u128, |sum, process| {
-        sum.checked_add(u128::from(process.cpu_burst))
-            .ok_or_else(invalid)
-    })?;
+    let mut busy = 0_u128;
+    for process in &workload.processes {
+        work.unit()
+            .await
+            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+        busy = busy
+            .checked_add(u128::from(process.cpu_burst))
+            .ok_or_else(invalid)?;
+    }
     let busy_time = u64::try_from(busy).map_err(|_| invalid())?;
     // Busy time is bounded by the safe-integer observation window.
     let idle_time = total_duration
@@ -735,14 +797,24 @@ fn aggregate_metrics(
         context_switch_count,
         cpu_utilization,
         throughput,
-        waiting: latency_metrics(metrics.iter().map(|metric| metric.waiting_time).collect())?,
+        waiting: latency_metrics(
+            metrics.iter().map(|metric| metric.waiting_time).collect(),
+            work,
+        )
+        .await?,
         turnaround: latency_metrics(
             metrics
                 .iter()
                 .map(|metric| metric.turnaround_time)
                 .collect(),
-        )?,
-        response: latency_metrics(metrics.iter().map(|metric| metric.response_time).collect())?,
+            work,
+        )
+        .await?,
+        response: latency_metrics(
+            metrics.iter().map(|metric| metric.response_time).collect(),
+            work,
+        )
+        .await?,
     })
 }
 
@@ -840,16 +912,38 @@ enum ReadyQueue {
 }
 
 impl ReadyQueue {
-    fn new(policy: SelectionPolicy<'_>, process_count: usize) -> Self {
-        match policy {
+    async fn new(
+        policy: SelectionPolicy<'_>,
+        process_count: usize,
+        work: &Work,
+    ) -> Result<Self, ExecutionError> {
+        Ok(match policy {
             SelectionPolicy::RoundRobin { .. } => Self::Fifo(VecDeque::new()),
-            SelectionPolicy::Mlfq { time_quantums } => Self::Mlfq {
-                queues: vec![VecDeque::new(); time_quantums.len()],
-                levels: vec![0; process_count],
-                budgets: vec![time_quantums[0]; process_count],
-            },
+            SelectionPolicy::Mlfq { time_quantums } => {
+                let mut queues = Vec::new();
+                for _ in time_quantums {
+                    work.unit()
+                        .await
+                        .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+                    queues.push(VecDeque::new());
+                }
+                let mut levels = Vec::new();
+                let mut budgets = Vec::new();
+                for _ in 0..process_count {
+                    work.unit()
+                        .await
+                        .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+                    levels.push(0);
+                    budgets.push(time_quantums[0]);
+                }
+                Self::Mlfq {
+                    queues,
+                    levels,
+                    budgets,
+                }
+            }
             _ => Self::Priority(BinaryHeap::new()),
-        }
+        })
     }
 
     fn push(
@@ -973,7 +1067,7 @@ impl ReadyQueue {
         }
     }
 
-    fn boost(
+    async fn boost(
         &mut self,
         policy: SelectionPolicy<'_>,
         running: Option<usize>,
@@ -981,7 +1075,7 @@ impl ReadyQueue {
         trace: &mut TraceCollector,
         time: u64,
     ) -> Result<(), ExecutionError> {
-        trace.step()?;
+        trace.step().await?;
         if let (
             Self::Mlfq {
                 queues,
@@ -993,25 +1087,40 @@ impl ReadyQueue {
         {
             let mut boosted = VecDeque::new();
             for queue in queues.iter_mut() {
-                trace.step()?;
-                boosted.append(queue);
+                trace.step().await?;
+                while let Some(index) = queue.pop_front() {
+                    trace
+                        .work
+                        .unit()
+                        .await
+                        .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+                    boosted.push_back(index);
+                }
             }
             if let Some(index) = running {
                 boosted.push_back(index);
             }
             let remaining_budget = time_quantums[0];
             for &index in &boosted {
-                trace.step()?;
+                trace.step().await?;
                 levels[index] = 0;
                 budgets[index] = remaining_budget;
+            }
+            let mut queue_order = Vec::new();
+            if trace.history.is_some() {
+                for &index in &boosted {
+                    trace
+                        .work
+                        .unit()
+                        .await
+                        .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+                    queue_order.push(workload.processes[index].id.clone());
+                }
             }
             trace.collect(|history| {
                 history.events.push(CpuEvent::PriorityBoost {
                     time,
-                    queue_order: boosted
-                        .iter()
-                        .map(|&index| workload.processes[index].id.clone())
-                        .collect(),
+                    queue_order,
                     remaining_budget,
                 })
             })?;
@@ -1022,7 +1131,7 @@ impl ReadyQueue {
 }
 
 // A single arrival admission path preserves ordering during execution and switching.
-fn admit_arrivals(
+async fn admit_arrivals(
     workload: &CpuWorkload,
     arrivals: &mut Peekable<Iter<'_, usize>>,
     remaining: &[u64],
@@ -1041,7 +1150,7 @@ fn admit_arrivals(
         if !arrived {
             break;
         }
-        trace.step()?;
+        trace.step().await?;
         trace.collect(|history| {
             history.events.push(CpuEvent::Arrival {
                 process_id: arriving.id.clone(),
@@ -1194,9 +1303,37 @@ fn execute_cpu_internal(
     trace: &mut TraceCollector,
     fcfs_only: bool,
 ) -> Result<CpuExecutionResult, ExecutionError> {
-    workload
-        .validate()
-        .map_err(|errors| ExecutionError::InvalidInput { errors })?;
+    let work = Work::new(workload.processes.len() as u64, None);
+    trace.work = work.clone();
+    crate::session::finish(work, execute_cpu_cooperative(workload, trace, fcfs_only))
+}
+
+/// Owns the suspended scheduler, retaining timestamps and policy queues between advances.
+pub fn cpu_session(
+    workload: CpuWorkload,
+    options: CpuExecutionOptions,
+    limits: Option<CpuExecutionLimits>,
+    work_limit: Option<u64>,
+) -> ExecutionSession<CpuExecutionResult, ExecutionError> {
+    let work = Work::new(workload.processes.len() as u64, work_limit);
+    let inside = work.clone();
+    ExecutionSession::new(work, async move {
+        let mut trace = TraceCollector::new(options.output_mode);
+        trace.limits = limits;
+        trace.work = inside;
+        execute_cpu_cooperative(&workload, &mut trace, false).await
+    })
+}
+
+async fn execute_cpu_cooperative(
+    workload: &CpuWorkload,
+    trace: &mut TraceCollector,
+    fcfs_only: bool,
+) -> Result<CpuExecutionResult, ExecutionError> {
+    let errors = workload.validate_cooperative(&trace.work).await?;
+    if !errors.is_empty() {
+        return Err(ExecutionError::InvalidInput { errors });
+    }
     let policy = match (&workload.algorithm, fcfs_only) {
         (Algorithm::Fcfs {}, _) => SelectionPolicy::Fcfs,
         (Algorithm::Sjf {}, false) => SelectionPolicy::Sjf,
@@ -1218,22 +1355,44 @@ fn execute_cpu_internal(
         }
     };
 
-    let mut order: Vec<usize> = (0..workload.processes.len()).collect();
-    order.sort_unstable_by_key(|&index| (workload.processes[index].arrival_time, index));
+    let mut sorted = BinaryHeap::new();
+    for (index, process) in workload.processes.iter().enumerate() {
+        trace
+            .work
+            .unit()
+            .await
+            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+        trace.work.preprocessed();
+        sorted.push(Reverse((process.arrival_time, index)));
+    }
+    let mut order = Vec::new();
+    while let Some(Reverse((_, index))) = sorted.pop() {
+        trace
+            .work
+            .unit()
+            .await
+            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+        order.push(index);
+    }
     let mut run = CpuExecutionResult {
         trace: None,
         final_time: 0,
         metrics: Vec::new(),
         aggregates: AggregateMetrics::default(),
     };
-    let mut timestamps = vec![ProcessTimestamps::default(); workload.processes.len()];
-    let mut remaining: Vec<_> = workload
-        .processes
-        .iter()
-        .map(|process| process.cpu_burst)
-        .collect();
+    let mut timestamps = Vec::new();
+    let mut remaining = Vec::new();
+    for process in &workload.processes {
+        trace
+            .work
+            .unit()
+            .await
+            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+        timestamps.push(ProcessTimestamps::default());
+        remaining.push(process.cpu_burst);
+    }
     let mut arrivals = order.iter().peekable();
-    let mut ready = ReadyQueue::new(policy, workload.processes.len());
+    let mut ready = ReadyQueue::new(policy, workload.processes.len(), &trace.work).await?;
     let interval = match &workload.algorithm {
         Algorithm::Mlfq {
             priority_boost_interval,
@@ -1245,8 +1404,9 @@ fn execute_cpu_internal(
     let mut previous: Option<usize> = None;
     let mut context_switch_time = 0_u64;
     let mut context_switch_count = 0_u64;
+    trace.work.phase(ExecutionPhase::Execution);
     while !ready.is_empty() || arrivals.peek().is_some() {
-        trace.step()?;
+        trace.step().await?;
         if ready.is_empty()
             && let Some(&&next) = arrivals.peek()
         {
@@ -1271,9 +1431,12 @@ fn execute_cpu_internal(
             policy,
             trace,
             Bound::Included(run.final_time),
-        )?;
+        )
+        .await?;
         if boosts.due(run.final_time) {
-            ready.boost(policy, None, workload, trace, run.final_time)?;
+            ready
+                .boost(policy, None, workload, trace, run.final_time)
+                .await?;
             boosts.advance();
         }
         if let Some(outgoing) = previous
@@ -1312,8 +1475,9 @@ fn execute_cpu_internal(
                         policy,
                         trace,
                         Bound::Included(time),
-                    )?;
-                    ready.boost(policy, None, workload, trace, time)?;
+                    )
+                    .await?;
+                    ready.boost(policy, None, workload, trace, time).await?;
                     boosts.advance();
                 }
                 admit_arrivals(
@@ -1324,7 +1488,8 @@ fn execute_cpu_internal(
                     policy,
                     trace,
                     Bound::Excluded(end),
-                )?;
+                )
+                .await?;
                 run.final_time = end;
                 trace.collect(|history| {
                     history
@@ -1342,9 +1507,10 @@ fn execute_cpu_internal(
                     policy,
                     trace,
                     Bound::Included(end),
-                )?;
+                )
+                .await?;
                 if boosts.due(end) {
-                    ready.boost(policy, None, workload, trace, end)?;
+                    ready.boost(policy, None, workload, trace, end).await?;
                     boosts.advance();
                 }
             }
@@ -1384,7 +1550,7 @@ fn execute_cpu_internal(
             })?;
         }
         loop {
-            trace.step()?;
+            trace.step().await?;
             let start = run.final_time;
             let next_time = arrivals.peek().map_or(slice_end, |&&next| {
                 workload.processes[next].arrival_time.min(slice_end)
@@ -1403,6 +1569,7 @@ fn execute_cpu_internal(
             run.final_time = next_time;
             if remaining[index] == 0 {
                 timestamps[index].completion = Some(next_time);
+                trace.work.completed();
                 trace.collect(|history| {
                     history.intervals.push(CpuInterval::Execution {
                         process_id: process.id.clone(),
@@ -1425,7 +1592,8 @@ fn execute_cpu_internal(
                 policy,
                 trace,
                 Bound::Included(next_time),
-            )?;
+            )
+            .await?;
             if next_time == slice_end {
                 trace.collect(|history| {
                     history.intervals.push(CpuInterval::Execution {
@@ -1464,7 +1632,9 @@ fn execute_cpu_internal(
                         end: next_time,
                     })
                 })?;
-                ready.boost(policy, Some(index), workload, trace, next_time)?;
+                ready
+                    .boost(policy, Some(index), workload, trace, next_time)
+                    .await?;
                 boosts.advance();
                 if ready.peek() != Some(index)
                     && let Some((queue_level, remaining_budget)) = ready.queue_state(index)
@@ -1509,29 +1679,60 @@ fn execute_cpu_internal(
             }
         }
     }
-    run.metrics = workload
-        .processes
-        .iter()
-        .zip(timestamps)
-        .map(|(process, timestamps)| process_metrics(process, timestamps))
-        .collect::<Result<_, _>>()?;
-    run.aggregates = aggregate_metrics(
+    trace.work.phase(ExecutionPhase::Finalizing);
+    for (process, timestamps) in workload.processes.iter().zip(timestamps) {
+        trace
+            .work
+            .unit()
+            .await
+            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+        run.metrics.push(process_metrics(process, timestamps)?);
+    }
+    run.aggregates = aggregate_metrics_cooperative(
         workload,
         &run.metrics,
         run.final_time,
         context_switch_time,
         context_switch_count,
-    )?;
+        &trace.work,
+    )
+    .await?;
     if let Some(history) = &mut trace.history {
-        history.inspection = Some(inspection::build(
-            workload,
-            policy,
-            &history.events,
-            &mut trace.limits,
-        )?);
+        history.inspection = Some(
+            inspection::build(
+                workload,
+                policy,
+                &history.events,
+                &mut trace.limits,
+                &trace.work,
+            )
+            .await?,
+        );
     }
     run.trace = trace.history.take();
     Ok(run)
+}
+
+#[cfg(test)]
+fn aggregate_metrics(
+    workload: &CpuWorkload,
+    metrics: &[ProcessMetrics],
+    duration: u64,
+    switch_time: u64,
+    switch_count: u64,
+) -> Result<AggregateMetrics, ExecutionError> {
+    let work = Work::new(0, None);
+    crate::session::finish(
+        work.clone(),
+        aggregate_metrics_cooperative(
+            workload,
+            metrics,
+            duration,
+            switch_time,
+            switch_count,
+            &work,
+        ),
+    )
 }
 
 #[cfg(test)]

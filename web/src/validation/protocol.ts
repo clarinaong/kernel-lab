@@ -1,3 +1,4 @@
+import type { ExecutionProgress } from '../types/generated/inputs';
 import type {
   GenerationResult,
   CpuGenerationConfig,
@@ -35,7 +36,12 @@ export type MemoryValidationResult = ValidationResult<
 >;
 
 // Inputs are unknown so malformed values can reach Rust's input boundary too.
+export type ExecutionContext = { comparisonId: string; jobId: string };
+export type ExecutionControl = ExecutionContext & {
+  onProgress: (progress: ExecutionProgress) => void;
+};
 export type ValidationRequest =
+  | { id: string; kind: 'cancel'; comparisonId?: string }
   | {
       [K in GenerationKind]: { id: string; kind: K; input: unknown };
     }[GenerationKind]
@@ -44,12 +50,14 @@ export type ValidationRequest =
       kind: 'executeMemory';
       input: unknown;
       options: MemoryExecutionOptions;
+      context?: ExecutionContext;
     }
   | {
       id: string;
       kind: 'executeCpu';
       input: unknown;
       options: CpuExecutionOptions;
+      context?: ExecutionContext;
     }
   | {
       id: string;
@@ -58,6 +66,14 @@ export type ValidationRequest =
     };
 
 export type ValidationResponse =
+  | {
+      id: string;
+      status: 'progress';
+      context: ExecutionContext;
+      progress: ExecutionProgress;
+    }
+  | { id: string; status: 'cancelled' }
+  | { id: string; kind: 'cancel'; status: 'acknowledged' }
   | {
       [K in GenerationKind]: {
         id: string;

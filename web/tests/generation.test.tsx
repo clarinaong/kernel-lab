@@ -68,6 +68,7 @@ function worker() {
     generateMemoryLocality: vi
       .fn()
       .mockResolvedValue({ status: 'completed', result: memory }),
+    cancelExecutions: vi.fn().mockResolvedValue(undefined),
     executeCpu: vi.fn().mockResolvedValue({
       status: 'completed',
       result: { ...sample().result, trace: null },

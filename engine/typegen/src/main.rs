@@ -24,6 +24,9 @@ fn declarations() -> String {
         output.push_str(&T::decl(config));
         output.push_str("\n\n");
     }
+    append::<kernellab_core::session::ExecutionProgress>(&mut output, &config);
+    append::<kernellab_core::session::ExecutionPhase>(&mut output, &config);
+    append::<kernellab_wasm::SessionUpdate<kernellab_wasm::CpuRunResult>>(&mut output, &config);
     append::<scheduling::ProcessInput>(&mut output, &config);
     append::<scheduling::Algorithm>(&mut output, &config);
     append::<scheduling::CpuWorkload>(&mut output, &config);

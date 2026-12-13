@@ -120,28 +120,63 @@ impl Budget<'_> {
     }
 }
 
-fn ordered(ready: &ReadyQueue, budget: &mut Budget<'_>) -> Result<Vec<Vec<usize>>, ExecutionError> {
+async fn ordered(
+    ready: &ReadyQueue,
+    budget: &mut Budget<'_>,
+    work: &Work,
+) -> Result<Vec<Vec<usize>>, ExecutionError> {
     let (levels, count) = match ready {
         ReadyQueue::Priority(queue) => (1, queue.len()),
         ReadyQueue::Fifo(queue) => (1, queue.len()),
         ReadyQueue::Mlfq { queues, .. } => (queues.len(), queues.iter().map(VecDeque::len).sum()),
     };
     budget.work(levels + count)?;
-    Ok(match ready {
+    let mut result = Vec::new();
+    match ready {
         ReadyQueue::Priority(queue) => {
-            let mut queue = queue.clone();
-            let mut order = Vec::with_capacity(count);
-            while let Some(Reverse((_, _, index))) = queue.pop() {
+            let mut copy = BinaryHeap::new();
+            for key in queue {
+                work.unit()
+                    .await
+                    .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+                copy.push(*key);
+            }
+            let mut order = Vec::new();
+            while let Some(Reverse((_, _, index))) = copy.pop() {
+                work.unit()
+                    .await
+                    .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
                 order.push(index);
             }
-            vec![order]
+            result.push(order);
         }
-        ReadyQueue::Fifo(queue) => vec![queue.iter().copied().collect()],
-        ReadyQueue::Mlfq { queues, .. } => queues
-            .iter()
-            .map(|queue| queue.iter().copied().collect())
-            .collect(),
-    })
+        ReadyQueue::Fifo(queue) => {
+            let mut order = Vec::new();
+            for &index in queue {
+                work.unit()
+                    .await
+                    .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+                order.push(index);
+            }
+            result.push(order);
+        }
+        ReadyQueue::Mlfq { queues, .. } => {
+            for queue in queues {
+                work.unit()
+                    .await
+                    .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+                let mut order = Vec::new();
+                for &index in queue {
+                    work.unit()
+                        .await
+                        .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+                    order.push(index);
+                }
+                result.push(order);
+            }
+        }
+    }
+    Ok(result)
 }
 
 fn update(
@@ -165,11 +200,12 @@ fn update(
     };
 }
 
-pub(super) fn build(
+pub(super) async fn build(
     workload: &CpuWorkload,
     policy: SelectionPolicy<'_>,
     events: &[CpuEvent],
     limits: &mut Option<CpuExecutionLimits>,
+    work: &Work,
 ) -> Result<CpuInspection, ExecutionError> {
     let invalid = || ExecutionError::InvalidAggregateState {};
     let mut budget = Budget {
@@ -181,40 +217,41 @@ pub(super) fn build(
         _ => 1,
     };
     budget.charge(1 + workload.processes.len() + queue_levels)?;
-    let mut ready = ReadyQueue::new(policy, workload.processes.len());
-    let mut remaining: Vec<_> = workload
-        .processes
-        .iter()
-        .map(|process| process.cpu_burst)
-        .collect();
-    let mut states: Vec<_> = remaining
-        .iter()
-        .enumerate()
-        .map(|(index, &remaining_time)| CpuProcessState {
+    let mut ready = ReadyQueue::new(policy, workload.processes.len(), work).await?;
+    let mut remaining = Vec::new();
+    let mut states = Vec::new();
+    let mut initial_processes = Vec::new();
+    let mut indices = BTreeMap::new();
+    for (index, process) in workload.processes.iter().enumerate() {
+        work.unit()
+            .await
+            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+        remaining.push(process.cpu_burst);
+        let state = CpuProcessState {
             process_index: index,
             state: CpuProcessStatus::NotArrived,
-            remaining_time,
+            remaining_time: process.cpu_burst,
             queue_level: None,
             remaining_budget: None,
-        })
-        .collect();
-    let mut previous_queues = ordered(&ready, &mut budget)?;
+        };
+        initial_processes.push(state.clone());
+        states.push(state);
+        indices.insert(process.id.as_str(), index);
+    }
+    let mut previous_queues = ordered(&ready, &mut budget, work).await?;
     let initial = CpuState {
         cpu: CpuStatus::Idle,
         ready_queues: previous_queues.clone(),
-        processes: states.clone(),
+        processes: initial_processes,
     };
-    let indices: BTreeMap<_, _> = workload
-        .processes
-        .iter()
-        .enumerate()
-        .map(|(index, process)| (process.id.as_str(), index))
-        .collect();
     let index_of = |id: &str| indices.get(id).copied().ok_or_else(invalid);
     let mut cpu = CpuStatus::Idle;
     let mut time = 0;
     let mut changes = Vec::new();
     for (event_index, event) in events.iter().enumerate() {
+        work.unit()
+            .await
+            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
         budget.charge(1)?;
         let event_time = match event {
             CpuEvent::Arrival { time, .. }
@@ -344,9 +381,16 @@ pub(super) fn build(
                     return Err(invalid());
                 };
                 for queue in queues.iter_mut() {
-                    queue.clear();
+                    while queue.pop_front().is_some() {
+                        work.unit()
+                            .await
+                            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+                    }
                 }
                 for id in queue_order {
+                    work.unit()
+                        .await
+                        .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
                     let index = index_of(id)?;
                     levels[index] = 0;
                     budgets[index] = *remaining_budget;
@@ -369,7 +413,17 @@ pub(super) fn build(
             } => {
                 let index = index_of(process_id)?;
                 if let ReadyQueue::Mlfq { queues, levels, .. } = &mut ready {
-                    queues[levels[index]].retain(|&queued| queued != index);
+                    let queue = &mut queues[levels[index]];
+                    let mut retained = VecDeque::new();
+                    while let Some(queued) = queue.pop_front() {
+                        work.unit()
+                            .await
+                            .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+                        if queued != index {
+                            retained.push_back(queued);
+                        }
+                    }
+                    *queue = retained;
                 } else {
                     return Err(invalid());
                 }
@@ -391,25 +445,43 @@ pub(super) fn build(
             CpuEvent::QueueDispatch { .. } => {}
         }
         budget.charge(changed.len())?;
-        let processes = changed
-            .into_iter()
-            .map(|index| {
-                let status = states[index].state;
-                update(&mut states, index, status, &remaining, &ready);
-                states[index].clone()
-            })
-            .collect();
+        let mut processes = Vec::new();
+        for index in changed {
+            work.unit()
+                .await
+                .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+            let status = states[index].state;
+            update(&mut states, index, status, &remaining, &ready);
+            processes.push(states[index].clone());
+        }
         let mut ready_queue_changes = Vec::new();
         if queue_changed {
-            let next = ordered(&ready, &mut budget)?;
+            let next = ordered(&ready, &mut budget, work).await?;
             for (queue_level, (before, after)) in previous_queues.iter().zip(&next).enumerate() {
-                let prefix = before.iter().zip(after).take_while(|(a, b)| a == b).count();
-                let suffix = before[prefix..]
+                let mut prefix = 0;
+                for (a, b) in before.iter().zip(after) {
+                    work.unit()
+                        .await
+                        .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+                    if a != b {
+                        break;
+                    }
+                    prefix += 1;
+                }
+                let mut suffix = 0;
+                for (a, b) in before[prefix..]
                     .iter()
                     .rev()
                     .zip(after[prefix..].iter().rev())
-                    .take_while(|(a, b)| a == b)
-                    .count();
+                {
+                    work.unit()
+                        .await
+                        .map_err(|_| ExecutionError::ExecutionLimitExceeded {})?;
+                    if a != b {
+                        break;
+                    }
+                    suffix += 1;
+                }
                 if prefix + suffix < before.len() || prefix + suffix < after.len() {
                     budget.charge(1 + after.len() - prefix - suffix)?;
                     ready_queue_changes.push(CpuQueueChange {

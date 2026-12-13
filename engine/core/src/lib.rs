@@ -4,4 +4,5 @@
 
 pub mod memory;
 pub mod scheduling;
+pub mod session;
 pub mod workloads;

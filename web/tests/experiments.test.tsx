@@ -1,5 +1,12 @@
 import { StrictMode } from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  within,
+  waitFor,
+} from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { createExperimentStore } from '../src/experiments/store';
 import { ExperimentScreen } from '../src/experiments/screen';
@@ -13,6 +20,8 @@ import type {
 const clients = vi.hoisted(
   () =>
     [] as {
+      cancelExecutions: ReturnType<typeof vi.fn>;
+      isDisposed: ReturnType<typeof vi.fn>;
       executeCpu: ReturnType<typeof vi.fn>;
       executeMemory: ReturnType<typeof vi.fn>;
       dispose: ReturnType<typeof vi.fn>;
@@ -20,6 +29,8 @@ const clients = vi.hoisted(
 );
 vi.mock('../src/validation/client', () => ({
   ValidationWorkerClient: class {
+    isDisposed = vi.fn().mockReturnValue(false);
+    cancelExecutions = vi.fn().mockResolvedValue(undefined);
     executeCpu = vi.fn().mockResolvedValue({
       status: 'failed',
       error: { type: 'executionLimitExceeded' },
@@ -65,6 +76,7 @@ const memory: MemoryRunResult = {
 };
 function client() {
   return {
+    cancelExecutions: vi.fn().mockResolvedValue(undefined),
     executeCpu: vi.fn().mockResolvedValue(cpu),
     executeMemory: vi.fn().mockResolvedValue(memory),
   };
@@ -310,6 +322,11 @@ test('Strict Mode cleanup disposes pending owned workers, ignores responses and 
     fireEvent.click(screen.getByRole('button', { name: 'Compare algorithms' }));
   });
   expect(clients).toHaveLength(1);
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Compare algorithms' }),
+    ).toBeEnabled(),
+  );
   const pending = deferred<CpuRunResult>();
   clients[0].executeCpu.mockReturnValueOnce(pending.promise);
   fireEvent.click(screen.getByRole('button', { name: 'Compare algorithms' }));
@@ -431,6 +448,11 @@ test('transport failure retires the owned worker and retry creates a fresh one',
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Compare algorithms' }));
   });
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Compare algorithms' }),
+    ).toBeEnabled(),
+  );
   clients[0].executeCpu.mockRejectedValueOnce(new Error('broken transport'));
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Compare algorithms' }));
@@ -446,5 +468,139 @@ test('transport failure retires the owned worker and retry creates a fresh one',
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Compare algorithms' }));
   });
+  expect(clients).toHaveLength(2);
+});
+
+test('cancellation is acknowledged before terminal state, preserves completed results, ignores late progress and permits restart', async () => {
+  const store = createExperimentStore();
+  const worker = client();
+  const active = deferred<CpuRunResult>();
+  const ack = deferred<void>();
+  worker.executeCpu
+    .mockResolvedValueOnce(cpu)
+    .mockReturnValueOnce(active.promise);
+  worker.cancelExecutions.mockReturnValueOnce(ack.promise);
+  const run = store.getState().run(worker);
+  await waitFor(() => expect(worker.executeCpu).toHaveBeenCalledTimes(2));
+  const control = worker.executeCpu.mock.calls[1][2];
+  control.onProgress({
+    phase: 'execution',
+    completed: 1,
+    total: 3,
+    preprocessed: 3,
+    workUnits: 20,
+  });
+  expect(store.getState().cpu.comparison?.progress?.completed).toBe(1);
+  const cancel = store.getState().cancel();
+  expect(store.getState().cpu.comparison?.status).toBe('cancelling');
+  expect(store.getState().busy).toBe(true);
+  active.resolve(cpu);
+  await run;
+  expect(store.getState().cpu.comparison?.status).toBe('cancelling');
+  control.onProgress({
+    phase: 'finalizing',
+    completed: 3,
+    total: 3,
+    preprocessed: 3,
+    workUnits: 50,
+  });
+  expect(store.getState().cpu.comparison?.progress?.completed).toBe(1);
+  ack.resolve();
+  await cancel;
+  expect(store.getState().cpu.comparison?.status).toBe('cancelled');
+  expect(
+    store.getState().cpu.comparison?.rows.map((row) => row.status),
+  ).toEqual(['completed', 'cancelled']);
+  expect(store.getState().cpu.comparison?.rows[0].cpu).toBeTruthy();
+  expect(store.getState().cpu.comparison?.rows[1].cpu).toBeUndefined();
+  await store.getState().run(worker);
+  expect(store.getState().cpu.comparison?.status).toBe('success');
+});
+
+test('cancelling between algorithm jobs prevents the next request', async () => {
+  vi.useFakeTimers();
+  try {
+    const store = createExperimentStore();
+    const worker = client();
+    const run = store.getState().run(worker);
+    await Promise.resolve();
+    expect(worker.executeCpu).toHaveBeenCalledTimes(1);
+    await store.getState().cancel();
+    await vi.runAllTimersAsync();
+    await run;
+    expect(worker.executeCpu).toHaveBeenCalledTimes(1);
+    expect(
+      store.getState().cpu.comparison?.rows.map((row) => row.status),
+    ).toEqual(['completed', 'not run']);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each(['edit', 'module', 'unmount'] as const)(
+  '%s actively requests cancellation and ignores stale progress',
+  async (change) => {
+    const store = createExperimentStore();
+    const worker = client();
+    const pending = deferred<CpuRunResult>();
+    const ack = deferred<void>();
+    worker.executeCpu.mockReturnValueOnce(pending.promise);
+    worker.cancelExecutions.mockReturnValueOnce(ack.promise);
+    const run = store.getState().run(worker);
+    const control = worker.executeCpu.mock.calls[0][2];
+    if (change === 'edit')
+      store
+        .getState()
+        .editCpu({ ...store.getState().cpu.draft, overhead: '1' });
+    if (change === 'module') store.getState().switchModule('memory');
+    if (change === 'unmount') store.getState().abandon();
+    expect(worker.cancelExecutions).toHaveBeenCalledTimes(1);
+    control.onProgress({
+      phase: 'execution',
+      completed: 1,
+      total: 3,
+      preprocessed: 3,
+      workUnits: 10,
+    });
+    expect(store.getState().cpu.comparison).toBeUndefined();
+    ack.resolve();
+    pending.resolve(cpu);
+    await run;
+    expect(worker.executeCpu).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('Cancel remains focused through confirmation and progress updates are not live announcements', async () => {
+  render(
+    <StrictMode>
+      <ExperimentScreen />
+    </StrictMode>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Compare algorithms' }));
+  const cancel = screen.getByRole('button', { name: 'Cancel comparison' });
+  cancel.focus();
+  fireEvent.click(cancel);
+  expect(screen.getByRole('status')).toHaveTextContent('Cancelling');
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Cancelled' })).toHaveFocus(),
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Comparison cancelled');
+});
+
+test('a disposed worker is recreated lazily after confirmed cancellation', async () => {
+  render(<ExperimentScreen />);
+  fireEvent.click(screen.getByRole('button', { name: 'Compare algorithms' }));
+  const old = clients[0];
+  old.cancelExecutions.mockImplementationOnce(async () => {
+    old.isDisposed.mockReturnValue(true);
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel comparison' }));
+  await waitFor(() =>
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Comparison cancelled',
+    ),
+  );
+  expect(clients).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Compare algorithms' }));
   expect(clients).toHaveLength(2);
 });

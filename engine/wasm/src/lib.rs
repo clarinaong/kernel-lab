@@ -25,7 +25,7 @@ pub struct MalformedInput {
 
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &str = r#"
-import type { ValidationResult, CpuWorkload, MemoryWorkload, SchedulingValidationError, MemoryValidationError, CpuRunResult, MemoryRunResult, GenerationResult, GeneratedCpuWorkload, GeneratedCpuPreset, GeneratedMemoryWorkload, GeneratedMemoryPattern, GeneratedMemoryLocality, CpuGenerationError, MemoryGenerationError } from "../../types/generated/inputs";
+import type { ValidationResult, CpuWorkload, MemoryWorkload, SchedulingValidationError, MemoryValidationError, CpuRunResult, MemoryRunResult, GenerationResult, GeneratedCpuWorkload, GeneratedCpuPreset, GeneratedMemoryWorkload, GeneratedMemoryPattern, GeneratedMemoryLocality, CpuGenerationError, MemoryGenerationError, SessionUpdate } from "../../types/generated/inputs";
 "#;
 
 #[wasm_bindgen]
@@ -50,6 +50,10 @@ extern "C" {
         typescript_type = "GenerationResult<GeneratedMemoryLocality, MemoryGenerationError>"
     )]
     pub type MemoryLocalityBoundaryResult;
+    #[wasm_bindgen(typescript_type = "SessionUpdate<CpuRunResult>")]
+    pub type CpuSessionUpdate;
+    #[wasm_bindgen(typescript_type = "SessionUpdate<MemoryRunResult>")]
+    pub type MemorySessionUpdate;
     #[wasm_bindgen(typescript_type = "unknown")]
     pub type UnknownInput;
     #[wasm_bindgen(typescript_type = "ValidationResult<CpuWorkload, SchedulingValidationError>")]
@@ -296,4 +300,223 @@ pub fn generate_memory_pattern(input: UnknownInput) -> MemoryPatternBoundaryResu
             .unchecked_into();
     }
     generate(input, workloads::generate_memory_pattern).unchecked_into()
+}
+
+/// A compact update. Only the terminal update contains the final engine result.
+#[derive(Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct SessionUpdate<T> {
+    pub progress: kernellab_core::session::ExecutionProgress,
+    pub result: Option<T>,
+}
+
+// Conservative browser caps: one million cooperative work units, independent
+// of the existing 100,000 policy steps/records. No capacity benchmark is implied.
+const SESSION_WORK_LIMIT: u64 = 1_000_000;
+const MAX_ADVANCE_WORK: u32 = 256;
+// Bound input decoding, metadata allocation and per-operation queue-level scans.
+// These resource caps are not measured browser workload support guarantees.
+const MAX_SESSION_PROCESSES: u32 = 10_000;
+const MAX_MLFQ_LEVELS: u32 = 64;
+
+#[wasm_bindgen]
+pub struct CpuExecutionSession {
+    session: Option<
+        kernellab_core::session::ExecutionSession<
+            scheduling::CpuExecutionResult,
+            scheduling::ExecutionError,
+        >,
+    >,
+    initial: Option<CpuRunResult>,
+    progress: kernellab_core::session::ExecutionProgress,
+}
+#[wasm_bindgen]
+impl CpuExecutionSession {
+    #[wasm_bindgen(constructor)]
+    pub fn new(input: UnknownInput, options: UnknownInput) -> Self {
+        let input: JsValue = input.into();
+        let oversized = oversized_array(&input, "processes", MAX_SESSION_PROCESSES)
+            || js_sys::Reflect::get(&input, &JsValue::from_str("algorithm"))
+                .ok()
+                .is_some_and(|algorithm| {
+                    oversized_array(&algorithm, "timeQuantums", MAX_MLFQ_LEVELS)
+                });
+        if oversized {
+            return Self {
+                session: None,
+                initial: Some(CpuRunResult::Failed {
+                    error: scheduling::ExecutionError::ExecutionLimitExceeded {},
+                }),
+                progress: empty_progress(),
+            };
+        }
+        let decoded = decode::<scheduling::CpuWorkload>(input).and_then(|workload| {
+            decode::<scheduling::CpuExecutionOptions>(options.into())
+                .map(|options| (workload, options))
+        });
+        let mut result = Self {
+            session: None,
+            initial: None,
+            progress: empty_progress(),
+        };
+        match decoded {
+            Ok((workload, options)) => {
+                let too_many_queues = matches!(&workload.algorithm, scheduling::Algorithm::Mlfq { time_quantums, .. } if time_quantums.len() > MAX_MLFQ_LEVELS as usize);
+                if workload.processes.len() > MAX_SESSION_PROCESSES as usize || too_many_queues {
+                    result.initial = Some(CpuRunResult::Failed {
+                        error: scheduling::ExecutionError::ExecutionLimitExceeded {},
+                    });
+                } else {
+                    let session = scheduling::cpu_session(
+                        workload,
+                        options,
+                        Some(BROWSER_LIMITS),
+                        Some(SESSION_WORK_LIMIT),
+                    );
+                    result.progress = session.progress();
+                    result.session = Some(session);
+                }
+            }
+            Err(message) => {
+                result.initial = Some(CpuRunResult::Malformed {
+                    error: MalformedInput { message },
+                })
+            }
+        }
+        result
+    }
+    pub fn advance(&mut self, budget: u32) -> CpuSessionUpdate {
+        let mut result = self.initial.take();
+        if let Some(session) = &mut self.session {
+            let terminal = session.advance(u64::from(budget.min(MAX_ADVANCE_WORK)));
+            self.progress = session.progress();
+            if let Some(terminal) = terminal {
+                result = Some(match terminal {
+                    Ok(result) => CpuRunResult::Completed {
+                        result: Box::new(result),
+                    },
+                    Err(error) => CpuRunResult::Failed { error },
+                });
+                self.session = None;
+            }
+        }
+        SessionUpdate {
+            progress: self.progress.clone(),
+            result,
+        }
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .expect("serializable session update")
+        .unchecked_into()
+    }
+    pub fn dispose(&mut self) {
+        self.session = None;
+        self.initial = None;
+    }
+}
+
+#[wasm_bindgen]
+pub struct MemoryExecutionSession {
+    session: Option<
+        kernellab_core::session::ExecutionSession<
+            memory::MemoryExecutionResult,
+            memory::ExecutionError,
+        >,
+    >,
+    initial: Option<MemoryRunResult>,
+    progress: kernellab_core::session::ExecutionProgress,
+}
+#[wasm_bindgen]
+impl MemoryExecutionSession {
+    #[wasm_bindgen(constructor)]
+    pub fn new(input: UnknownInput, options: UnknownInput) -> Self {
+        let input: JsValue = input.into();
+        let oversized = js_sys::Reflect::get(&input, &JsValue::from_str("references"))
+            .ok()
+            .and_then(|references| {
+                references
+                    .dyn_ref::<js_sys::Array>()
+                    .map(|array| u64::from(array.length()) > MEMORY_BROWSER_LIMITS.processing_steps)
+            })
+            .unwrap_or(false);
+        let mut result = Self {
+            session: None,
+            initial: None,
+            progress: empty_progress(),
+        };
+        if oversized {
+            result.initial = Some(MemoryRunResult::Failed {
+                error: memory::ExecutionError::ExecutionLimitExceeded {},
+            });
+            return result;
+        }
+        match decode::<memory::MemoryWorkload>(input).and_then(|workload| {
+            decode::<memory::MemoryExecutionOptions>(options.into())
+                .map(|options| (workload, options))
+        }) {
+            Ok((workload, options)) => {
+                let session = memory::memory_session(
+                    workload,
+                    options,
+                    Some(MEMORY_BROWSER_LIMITS),
+                    Some(SESSION_WORK_LIMIT),
+                );
+                result.progress = session.progress();
+                result.session = Some(session);
+            }
+            Err(message) => {
+                result.initial = Some(MemoryRunResult::Malformed {
+                    error: MalformedInput { message },
+                })
+            }
+        }
+        result
+    }
+    pub fn advance(&mut self, budget: u32) -> MemorySessionUpdate {
+        let mut result = self.initial.take();
+        if let Some(session) = &mut self.session {
+            let terminal = session.advance(u64::from(budget.min(MAX_ADVANCE_WORK)));
+            self.progress = session.progress();
+            if let Some(terminal) = terminal {
+                result = Some(match terminal {
+                    Ok(result) => MemoryRunResult::Completed {
+                        result: Box::new(result),
+                    },
+                    Err(error) => MemoryRunResult::Failed { error },
+                });
+                self.session = None;
+            }
+        }
+        SessionUpdate {
+            progress: self.progress.clone(),
+            result,
+        }
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .expect("serializable session update")
+        .unchecked_into()
+    }
+    pub fn dispose(&mut self) {
+        self.session = None;
+        self.initial = None;
+    }
+}
+fn empty_progress() -> kernellab_core::session::ExecutionProgress {
+    kernellab_core::session::ExecutionProgress {
+        phase: kernellab_core::session::ExecutionPhase::Preprocessing,
+        completed: 0,
+        total: 0,
+        preprocessed: 0,
+        work_units: 0,
+    }
+}
+
+fn oversized_array(input: &JsValue, field: &str, limit: u32) -> bool {
+    js_sys::Reflect::get(input, &JsValue::from_str(field))
+        .ok()
+        .and_then(|value| {
+            value
+                .dyn_ref::<js_sys::Array>()
+                .map(|array| array.length() > limit)
+        })
+        .unwrap_or(false)
 }

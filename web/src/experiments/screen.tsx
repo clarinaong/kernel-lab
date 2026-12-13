@@ -30,6 +30,7 @@ export function ExperimentScreen() {
   }
   function client(): Pick<
     ValidationWorkerClient,
+    | 'cancelExecutions'
     | 'executeCpu'
     | 'executeMemory'
     | 'generateCpu'
@@ -43,20 +44,27 @@ export function ExperimentScreen() {
     ): Promise<R> {
       let owned: ValidationWorkerClient | null = null;
       try {
+        if (worker.current?.isDisposed?.()) worker.current = null;
         owned =
           worker.current ?? (worker.current = new ValidationWorkerClient());
         return await call(owned);
       } catch (error) {
-        owned?.dispose();
-        if (worker.current === owned) worker.current = null;
+        if (!(
+          error instanceof Error && error.name === 'ExecutionCancelledError'
+        )) {
+          owned?.dispose();
+          if (worker.current === owned) worker.current = null;
+        }
         throw error;
       }
     }
     return {
-      executeCpu: (input, options) =>
-        request((owned) => owned.executeCpu(input, options)),
-      executeMemory: (input, options) =>
-        request((owned) => owned.executeMemory(input, options)),
+      cancelExecutions: (comparisonId) =>
+        worker.current?.cancelExecutions(comparisonId) ?? Promise.resolve(),
+      executeCpu: (input, options, control) =>
+        request((owned) => owned.executeCpu(input, options, control)),
+      executeMemory: (input, options, control) =>
+        request((owned) => owned.executeMemory(input, options, control)),
       generateCpu: (input) => request((owned) => owned.generateCpu(input)),
       generateCpuPreset: (input) =>
         request((owned) => owned.generateCpuPreset(input)),
@@ -77,17 +85,21 @@ export function ExperimentScreen() {
   const status =
     state.generationRun?.module === state.module
       ? 'Generating workload…'
-      : comparison?.status === 'running'
-        ? `Running ${comparison.rows.find((row) => row.status === 'running')?.label ?? 'comparison'}…`
-        : state.busy
-          ? 'Previous computation is finishing. Its response will be ignored; remaining jobs will not start.'
-          : comparison?.status === 'success'
-            ? 'Comparison complete. All algorithms succeeded.'
-            : comparison?.status === 'partial failure'
-              ? 'Comparison finished with failures. Unfinished algorithms are marked not run.'
-              : config.inputMode === 'generated' && !config.materialized
-                ? 'No generated workload is ready. Generate before comparing.'
-                : 'Ready to compare.';
+      : comparison?.status === 'cancelling'
+        ? 'Cancelling comparison…'
+        : comparison?.status === 'cancelled'
+          ? 'Comparison cancelled. Completed results belong to an incomplete comparison.'
+          : comparison?.status === 'running'
+            ? `Running ${comparison.rows.find((row) => row.status === 'running')?.label ?? 'comparison'}…`
+            : state.busy
+              ? 'Stopping obsolete work. Waiting for the worker to release it.'
+              : comparison?.status === 'success'
+                ? 'Comparison complete. All algorithms succeeded.'
+                : comparison?.status === 'partial failure'
+                  ? 'Comparison finished with failures. Unfinished algorithms are marked not run.'
+                  : config.inputMode === 'generated' && !config.materialized
+                    ? 'No generated workload is ready. Generate before comparing.'
+                    : 'Ready to compare.';
   return (
     <div className="mt-6 space-y-6">
       <Select
@@ -264,21 +276,81 @@ export function ExperimentScreen() {
           </form>
         }
         executionControls={
-          <Button
-            type="submit"
-            form="experiment-configuration"
-            disabled={
-              state.busy ||
-              (config.inputMode === 'generated' && !config.materialized)
-            }
-          >
-            Compare algorithms
-          </Button>
+          <div className="flex flex-wrap gap-3">
+            <Button
+              type="submit"
+              form="experiment-configuration"
+              disabled={
+                state.busy ||
+                (config.inputMode === 'generated' && !config.materialized)
+              }
+            >
+              Compare algorithms
+            </Button>
+            {(comparison?.status === 'running' ||
+              comparison?.status === 'cancelling' ||
+              comparison?.status === 'cancelled') && (
+              <Button
+                appearance="secondary"
+                aria-disabled={comparison.status !== 'running'}
+                onClick={() => {
+                  if (comparison.status === 'running')
+                    void store.getState().cancel();
+                }}
+              >
+                {comparison.status === 'cancelling'
+                  ? 'Cancelling…'
+                  : comparison.status === 'cancelled'
+                    ? 'Cancelled'
+                    : 'Cancel comparison'}
+              </Button>
+            )}
+          </div>
         }
         summary={
-          <p role="status" aria-live="polite">
-            {status}
-          </p>
+          <div className="space-y-4">
+            <p role="status" aria-live="polite">
+              {comparison?.status === 'running'
+                ? 'Comparison running.'
+                : status}
+            </p>
+            {comparison && (
+              <>
+                <p>
+                  {
+                    comparison.rows.filter(
+                      (row) =>
+                        row.status === 'completed' || row.status === 'failed',
+                    ).length
+                  }{' '}
+                  of {comparison.rows.length} algorithm jobs finished.
+                </p>
+                {comparison.status === 'running' && (
+                  <p>
+                    Current algorithm:{' '}
+                    {
+                      comparison.rows.find(
+                        (row) => row.policy === comparison.activeJob,
+                      )?.label
+                    }
+                  </p>
+                )}
+                {comparison.progress && (
+                  <p aria-label="Execution progress">
+                    {comparison.progress.phase === 'preprocessing'
+                      ? `Preprocessing: ${comparison.progress.preprocessed} of ${comparison.progress.total} input entries prepared.`
+                      : comparison.progress.phase === 'finalizing'
+                        ? `Finalizing metrics and output. ${comparison.progress.completed} of ${comparison.progress.total} ${cpu ? 'processes' : 'references'} completed.`
+                        : `${comparison.progress.completed} of ${comparison.progress.total} ${cpu ? 'processes' : 'references'} completed.`}
+                  </p>
+                )}
+                <p className="text-label text-secondary">
+                  Counts indicate completed items, not remaining wall-clock time
+                  or a percentage of computational work.
+                </p>
+              </>
+            )}
+          </div>
         }
         comparisonResults={
           comparison && <ExperimentResults comparison={comparison} />
