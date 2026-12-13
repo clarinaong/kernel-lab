@@ -71,7 +71,6 @@ test('preserves initial focus and supports skip to content', () => {
 test('unfinished module pages retain one page heading and truthful ordinary empty content', async () => {
   render(<App />);
   for (const [path, title, description] of [
-    ['/experiments', 'Experiments', 'Experiments are not yet available.'],
     ['/saved', 'Saved Experiments', 'Saved experiments are not yet available.'],
   ]) {
     await act(async () => {

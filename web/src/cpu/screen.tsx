@@ -5,8 +5,9 @@ import { LearnLayout } from '../components/layouts';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { ValidationWorkerClient } from '../validation/client';
 import type { CpuWorkload } from '../types/generated/inputs';
-import type { CpuDraft, Policy, ProcessDraft } from './draft';
+import type { CpuDraft, Policy } from './draft';
 import { createCpuStore } from './store';
+import { ProcessEditor } from './process-editor';
 import { CpuResults } from './results';
 import { CpuTimeline } from './timeline';
 import { CpuInspectionPanel } from './inspection';
@@ -42,18 +43,6 @@ export function CpuScreen() {
 
   function update<K extends keyof CpuDraft>(key: K, value: CpuDraft[K]) {
     state.edit((draft) => ({ ...draft, [key]: value }));
-  }
-  function process(
-    key: string,
-    field: keyof Omit<ProcessDraft, 'key'>,
-    value: string,
-  ) {
-    state.edit((draft) => ({
-      ...draft,
-      processes: draft.processes.map((row) =>
-        row.key === key ? { ...row, [field]: value } : row,
-      ),
-    }));
   }
   async function execute(input: CpuWorkload) {
     const client =
@@ -176,88 +165,11 @@ export function CpuScreen() {
                 onChange={(event) => update('overhead', event.target.value)}
               />
             </div>
-            <fieldset
-              className="min-w-0 space-y-4"
-              aria-describedby={
-                fields['/processes'] ? 'cpu-process-errors' : undefined
-              }
-            >
-              <legend className="mb-3 font-semibold">Processes</legend>
-              <p className="text-label text-secondary">
-                Arrival and CPU burst durations use simulated ticks.
-              </p>
-              {fields['/processes'] && (
-                <p id="cpu-process-errors" role="alert" className="field-error">
-                  {fields['/processes']}
-                </p>
-              )}
-              {draft.processes.map((row, index) => (
-                <fieldset
-                  key={row.key}
-                  className="min-w-0 space-y-3 border-t border-border pt-4"
-                >
-                  <legend className="px-1 text-label font-semibold">
-                    Process {index + 1}
-                  </legend>
-                  <Input
-                    label="Identifier"
-                    value={row.id}
-                    error={fields[`/processes/${index}/id`]}
-                    onChange={(event) =>
-                      process(row.key, 'id', event.target.value)
-                    }
-                  />
-                  <div className="grid grid-cols-2 gap-3">
-                    <Input
-                      label="Arrival time"
-                      inputMode="numeric"
-                      value={row.arrivalTime}
-                      error={fields[`/processes/${index}/arrivalTime`]}
-                      onChange={(event) =>
-                        process(row.key, 'arrivalTime', event.target.value)
-                      }
-                    />
-                    <Input
-                      label="CPU burst"
-                      inputMode="numeric"
-                      value={row.cpuBurst}
-                      error={fields[`/processes/${index}/cpuBurst`]}
-                      onChange={(event) =>
-                        process(row.key, 'cpuBurst', event.target.value)
-                      }
-                    />
-                  </div>
-                  <Button
-                    appearance="secondary"
-                    aria-label={`Remove process ${index + 1}`}
-                    onClick={() =>
-                      update(
-                        'processes',
-                        draft.processes.filter((item) => item.key !== row.key),
-                      )
-                    }
-                  >
-                    Remove process
-                  </Button>
-                </fieldset>
-              ))}
-              <Button
-                appearance="secondary"
-                onClick={() =>
-                  update('processes', [
-                    ...draft.processes,
-                    {
-                      key: crypto.randomUUID(),
-                      id: '',
-                      arrivalTime: '0',
-                      cpuBurst: '1',
-                    },
-                  ])
-                }
-              >
-                Add process
-              </Button>
-            </fieldset>
+            <ProcessEditor
+              processes={draft.processes}
+              fields={fields}
+              onChange={(processes) => update('processes', processes)}
+            />
           </form>
         }
         visualization={

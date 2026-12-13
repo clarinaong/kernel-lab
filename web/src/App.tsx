@@ -3,6 +3,7 @@ import type { ThemePreference } from './theme';
 import { Select } from './components/controls';
 import { EmptyState } from './components/states';
 import { CpuScreen } from './cpu/screen';
+import { ExperimentScreen } from './experiments/screen';
 import { MemoryScreen } from './memory/screen';
 
 const pages = [
@@ -28,8 +29,7 @@ const pages = [
     path: '/experiments',
     title: 'Experiments',
     label: 'Experiments',
-    text: 'Experiments are not yet available.',
-    unavailable: true,
+    text: 'Compare algorithms with identical workloads.',
   },
   {
     path: '/saved',
@@ -137,6 +137,8 @@ export default function App() {
           <CpuScreen />
         ) : page?.path === '/memory' ? (
           <MemoryScreen />
+        ) : page?.path === '/experiments' ? (
+          <ExperimentScreen />
         ) : page?.unavailable ? (
           <div className="mt-5">
             <EmptyState heading="Not yet available" description={page.text} />
