@@ -8,6 +8,7 @@ import type { MemoryWorkload } from '../types/generated/inputs';
 import { policies } from './draft';
 import type { MemoryDraft } from './draft';
 import { createMemoryStore } from './store';
+import { MemoryExampleControls } from './example-controls';
 import { MemoryResults } from './results';
 import { MemoryPlaybackControls } from './playback-controls';
 import { MemoryInspection } from './inspection';
@@ -62,6 +63,11 @@ export function MemoryScreen() {
             }}
           >
             <h2 className="text-xl font-semibold">Configuration</h2>
+            <MemoryExampleControls
+              loadedExampleId={state.loadedExampleId}
+              exampleModified={state.exampleModified}
+              loadExample={state.loadExample}
+            />
             {state.error && (
               <ErrorState
                 announce

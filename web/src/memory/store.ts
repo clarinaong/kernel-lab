@@ -9,6 +9,7 @@ import type {
 } from '../types/generated/inputs';
 import { initialDraft, parseDraft, validationFields } from './draft';
 import type { FieldErrors, MemoryDraft } from './draft';
+import { memoryExampleDraft, type MemoryExampleId } from './examples';
 
 export type CompletedMemoryRun = {
   configuration: MemoryWorkload;
@@ -16,6 +17,9 @@ export type CompletedMemoryRun = {
 };
 type MemoryState = {
   draft: MemoryDraft;
+  loadedExampleId?: MemoryExampleId;
+  exampleModified: boolean;
+  loadExample: (id: MemoryExampleId) => void;
   revision: number;
   status: 'idle' | 'running';
   completed?: CompletedMemoryRun;
@@ -51,6 +55,24 @@ export function createMemoryStore() {
   const getCount = () => store.getState().completed?.result.events?.length ?? 0;
   const store = createStore<MemoryState>()((set, get) => ({
     draft: initialDraft(),
+    exampleModified: false,
+    loadExample: (id) => {
+      request++;
+      stop();
+      set((state) => ({
+        draft: memoryExampleDraft(id),
+        loadedExampleId: id,
+        exampleModified: false,
+        revision: state.revision + 1,
+        status: 'idle',
+        completed: undefined,
+        playing: false,
+        selectedReference: null,
+        announcement: '',
+        fields: {},
+        error: undefined,
+      }));
+    },
     revision: 0,
     status: 'idle',
     fields: {},
@@ -131,6 +153,7 @@ export function createMemoryStore() {
       stop();
       set((state) => ({
         draft: update(state.draft),
+        exampleModified: state.loadedExampleId !== undefined,
         revision: state.revision + 1,
         completed: undefined,
         playing: false,
