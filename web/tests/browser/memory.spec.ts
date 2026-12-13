@@ -381,8 +381,19 @@ for (const theme of ['light', 'dark']) {
         exact: true,
       });
       await previous.focus();
-      await page.keyboard.press('Enter');
       await expect(previous).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(previous).toBeDisabled();
+      await expect(frames.getByRole('listitem')).toHaveCount(12);
+      await expect(frames.getByRole('listitem').first()).toContainText(
+        'Frame 0',
+      );
+      await expect(frames.getByRole('listitem').last()).toContainText(
+        'Frame 11',
+      );
+      await expect(
+        page.getByRole('button', { name: 'Next frame page', exact: true }),
+      ).toBeEnabled();
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
