@@ -9,20 +9,25 @@ import { policies } from './draft';
 import type { MemoryDraft } from './draft';
 import { createMemoryStore } from './store';
 import { MemoryResults } from './results';
+import { MemoryPlaybackControls } from './playback-controls';
 import { MemoryInspection } from './inspection';
 
 export function MemoryScreen() {
   const [store] = useState(createMemoryStore);
   const state = useStore(store);
   const worker = useRef<ValidationWorkerClient | null>(null);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    function visibilityChanged() {
+      if (document.hidden) store.getState().pause();
+    }
+    document.addEventListener('visibilitychange', visibilityChanged);
+    return () => {
+      document.removeEventListener('visibilitychange', visibilityChanged);
       store.getState().abandon();
       worker.current?.dispose();
       worker.current = null;
-    },
-    [store],
-  );
+    };
+  }, [store]);
   function update<K extends keyof MemoryDraft>(key: K, value: MemoryDraft[K]) {
     state.edit((draft) => ({ ...draft, [key]: value }));
   }
@@ -117,6 +122,7 @@ export function MemoryScreen() {
             onSelect={state.selectReference}
           />
         }
+        playback={<MemoryPlaybackControls {...state} />}
         explanation={
           <p className="max-w-prose text-secondary">
             Optimal uses future knowledge of the reference string. It is a

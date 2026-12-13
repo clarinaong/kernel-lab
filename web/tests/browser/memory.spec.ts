@@ -64,9 +64,9 @@ for (const theme of ['light', 'dark']) {
       });
       await expect(table.getByRole('rowheader')).toHaveText(['0', '1', '2']);
       await expect(table.getByRole('cell')).toHaveText(['4', '5', '3']);
-      await expect(page.getByRole('status')).toHaveText(
-        'Simulation complete. Results are available below.',
-      );
+      await expect(
+        page.getByRole('status', { name: '', exact: true }),
+      ).toHaveText('Simulation complete. Results are available below.');
       const inspection = page.getByRole('region', {
         name: 'Frame inspection',
         exact: true,

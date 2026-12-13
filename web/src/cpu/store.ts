@@ -1,5 +1,6 @@
 import { createStore } from 'zustand/vanilla';
-import { playbackIntervals, type PlaybackSpeed } from './playback-speed';
+import type { PlaybackSpeed } from '../playback/speed';
+import { createPlaybackTimer } from '../playback/timer';
 import { eventLabel, inspectionAvailability } from './inspection-state';
 import { formatMetric } from '../components/metric-format';
 import type {
@@ -62,36 +63,11 @@ function engineMessage(error: SchedulingExecutionError): string {
 // and Strict Mode effect replay; revision checks protect edits during execution.
 export function createCpuStore() {
   let request = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let playbackVersion = 0;
-  function stopTimer() {
-    playbackVersion++;
-    clearTimeout(timer);
-    timer = undefined;
-  }
-  function schedulePlayback(get: () => CpuState) {
-    stopTimer();
-    const { completed, speed } = get();
-    const interval = playbackIntervals[speed];
-    const version = playbackVersion;
-    // Presentation delay only: one recorded event per callback, with no
-    // elapsed-time catch-up or inference about simulated time. A fresh timeout
-    // after each advance avoids overlapping work after a delayed callback.
-    function tick() {
-      if (
-        version !== playbackVersion ||
-        get().completed !== completed ||
-        !get().playing
-      )
-        return;
-      timer = undefined;
-      get().step(1, 'playback');
-      if (version === playbackVersion && get().playing)
-        timer = setTimeout(tick, interval);
-    }
-    timer = setTimeout(tick, interval);
-  }
-  return createStore<CpuState>()((set, get) => ({
+  const { stop: stopTimer, schedule: schedulePlayback } = createPlaybackTimer(
+    () => store.getState(),
+    () => store.getState().step(1, 'playback'),
+  );
+  const store = createStore<CpuState>()((set, get) => ({
     draft: initialDraft(),
     revision: 0,
     status: 'idle',
@@ -103,7 +79,7 @@ export function createCpuStore() {
     setSpeed: (speed) => {
       if (speed === get().speed) return;
       set({ speed });
-      if (get().playing) schedulePlayback(get);
+      if (get().playing) schedulePlayback();
     },
     play: () => {
       const { completed, boundary, playing } = get();
@@ -111,7 +87,7 @@ export function createCpuStore() {
       const count = completed?.result.trace?.events.length ?? 0;
       if (boundary >= count) return;
       set({ playing: true, announcement: 'Playback started' });
-      schedulePlayback(get);
+      schedulePlayback();
     },
     pause: () => {
       stopTimer();
@@ -272,4 +248,5 @@ export function createCpuStore() {
       }
     },
   }));
+  return store;
 }

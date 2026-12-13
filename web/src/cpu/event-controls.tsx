@@ -1,7 +1,7 @@
 import { Button, Select } from '../components/controls';
 import { inspectionAvailability } from './inspection-state';
 import type { CompletedRun } from './store';
-import { playbackSpeeds, type PlaybackSpeed } from './playback-speed';
+import { playbackSpeeds, type PlaybackSpeed } from '../playback/speed';
 
 export function CpuEventControls({
   run,

@@ -1,3 +1,6 @@
+import { createPlaybackTimer } from '../playback/timer';
+import type { PlaybackSpeed } from '../playback/speed';
+import { hasReferenceTrace } from './inspection-state';
 import { createStore } from 'zustand/vanilla';
 import type {
   MemoryExecutionResult,
@@ -16,6 +19,14 @@ type MemoryState = {
   revision: number;
   status: 'idle' | 'running';
   completed?: CompletedMemoryRun;
+  playing: boolean;
+  speed: PlaybackSpeed;
+  announcement: string;
+  play: () => void;
+  pause: () => void;
+  reset: () => void;
+  step: (direction: -1 | 1, source?: 'playback') => void;
+  setSpeed: (speed: PlaybackSpeed) => void;
   selectedReference: number | null;
   selectReference: (index: number | null) => void;
   fields: FieldErrors;
@@ -26,41 +37,117 @@ type MemoryState = {
   ) => Promise<void>;
   abandon: () => void;
 };
-// Feature-local ownership and request/revision guards mirror CPU execution,
-// without importing CPU navigation or playback state.
+// One reference cursor drives navigation and all recorded-state projections.
 export function createMemoryStore() {
   let request = 0;
-  return createStore<MemoryState>()((set, get) => ({
+  const { stop, schedule } = createPlaybackTimer(
+    () => store.getState(),
+    () => store.getState().step(1, 'playback'),
+  );
+  const position = (index: number | null) =>
+    index === null
+      ? 'Initial state'
+      : `Reference ${index} of ${getCount() - 1}`;
+  const getCount = () => store.getState().completed?.result.events?.length ?? 0;
+  const store = createStore<MemoryState>()((set, get) => ({
     draft: initialDraft(),
     revision: 0,
     status: 'idle',
     fields: {},
+    playing: false,
+    announcement: '',
     selectedReference: null,
-    selectReference: (index) => {
-      const events = get().completed?.result.events;
+    speed: 1,
+    setSpeed: (speed) => {
+      if (get().speed === speed) return;
+      set({ speed });
+      if (get().playing) schedule();
+    },
+    play: () => {
       if (
-        !events ||
-        (index !== null &&
-          (!Number.isInteger(index) || index < 0 || index >= events.length))
+        get().playing ||
+        !hasReferenceTrace(get().completed) ||
+        (get().selectedReference ?? -1) + 1 >= getCount()
       )
         return;
-      set({ selectedReference: index });
+      set({ playing: true, announcement: 'Playback started' });
+      schedule();
     },
-    edit: (update) =>
+    pause: () => {
+      stop();
+      if (get().playing)
+        set({ playing: false, announcement: 'Playback paused' });
+    },
+    reset: () => {
+      stop();
+      set({
+        playing: false,
+        selectedReference: null,
+        announcement: 'Playback reset. Initial state',
+      });
+    },
+    step: (direction, source) => {
+      const manual = source !== 'playback';
+      const wasPlaying = get().playing;
+      if (manual) stop();
+      const next = (get().selectedReference ?? -1) + direction;
+      if (
+        !hasReferenceTrace(get().completed) ||
+        !getCount() ||
+        next < -1 ||
+        next >= getCount()
+      ) {
+        get().pause();
+        return;
+      }
+      const finished = next === getCount() - 1;
+      if (finished) stop();
+      const selectedReference = next === -1 ? null : next;
+      set({
+        selectedReference,
+        playing: !manual && !finished,
+        announcement: manual
+          ? `${wasPlaying ? 'Playback paused. ' : ''}${position(selectedReference)}`
+          : finished
+            ? 'Playback completed'
+            : get().announcement,
+      });
+    },
+    selectReference: (index) => {
+      if (
+        !hasReferenceTrace(get().completed) ||
+        (index !== null &&
+          (!Number.isInteger(index) || index < 0 || index >= getCount()))
+      )
+        return;
+      stop();
+      set({
+        selectedReference: index,
+        playing: false,
+        announcement: `${get().playing ? 'Playback paused. ' : ''}${position(index)}`,
+      });
+    },
+    edit: (update) => {
+      stop();
       set((state) => ({
         draft: update(state.draft),
         revision: state.revision + 1,
         completed: undefined,
+        playing: false,
+        announcement: '',
         selectedReference: null,
         fields: {},
         error: undefined,
-      })),
+      }));
+    },
     abandon: () => {
       request++;
-      set({ status: 'idle' });
+      stop();
+      set({ status: 'idle', playing: false });
     },
     run: async (execute) => {
       if (get().status === 'running') return;
+      stop();
       const { draft, revision } = get();
       const parsed = parseDraft(draft);
       if (parsed.errors) {
@@ -71,6 +158,8 @@ export function createMemoryStore() {
             message: 'Check the marked fields and run again.',
           },
           completed: undefined,
+          playing: false,
+          announcement: '',
           selectedReference: null,
         });
         return;
@@ -80,6 +169,8 @@ export function createMemoryStore() {
       set({
         status: 'running',
         completed: undefined,
+        playing: false,
+        announcement: '',
         selectedReference: null,
         fields: {},
         error: undefined,
@@ -95,6 +186,8 @@ export function createMemoryStore() {
           set({
             status: 'idle',
             completed: { configuration, result: outcome.result },
+            playing: false,
+            announcement: '',
             selectedReference: null,
           });
         else if (outcome.status === 'malformed')
@@ -140,4 +233,5 @@ export function createMemoryStore() {
       }
     },
   }));
+  return store;
 }

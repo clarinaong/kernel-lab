@@ -1,3 +1,4 @@
+import type { CompletedMemoryRun } from './store';
 import type { MemoryEvent } from '../types/generated/inputs';
 
 export const REFERENCE_PAGE_SIZE = 12;
@@ -42,4 +43,15 @@ export function visibleRange(total: number, page: number, size: number) {
   const start = page * size;
   const end = Math.min(total, start + size);
   return { start, end, pages: Math.ceil(total / size) };
+}
+
+export function hasReferenceTrace(run?: CompletedMemoryRun) {
+  const events = run?.result.events;
+  return (
+    !!run &&
+    !!events &&
+    events.length === run.configuration.references.length &&
+    (run.configuration.algorithm.type !== 'clock' ||
+      events.every((event) => !!event.clock))
+  );
 }

@@ -6,6 +6,7 @@ import { formatMetric } from '../components/metric-format';
 import type { CompletedMemoryRun } from './store';
 import type { MemoryEvent } from '../types/generated/inputs';
 import {
+  hasReferenceTrace,
   FRAME_PAGE_SIZE,
   projectMemory,
   REFERENCE_PAGE_SIZE,
@@ -142,12 +143,7 @@ export function MemoryInspection({
       />
     );
   const events = run.result.events;
-  if (
-    !events ||
-    events.length !== run.configuration.references.length ||
-    (run.configuration.algorithm.type === 'clock' &&
-      events.some((event) => !event.clock))
-  )
+  if (!hasReferenceTrace(run))
     return (
       <EmptyState
         heading="Frame inspection unavailable"
@@ -157,7 +153,7 @@ export function MemoryInspection({
   return (
     <Inspection
       run={run}
-      events={events}
+      events={events!}
       selected={selected}
       onSelect={onSelect}
     />
@@ -179,10 +175,19 @@ function Inspection({
   const [navigation, setNavigation] = useState({
     run,
     references: 0,
+    selected,
     frames: 0,
   });
-  const pages =
-    navigation.run === run ? navigation : { run, references: 0, frames: 0 };
+  let pages =
+    navigation.run === run
+      ? navigation
+      : { run, references: 0, frames: 0, selected };
+  if (pages.selected !== selected) {
+    const references =
+      selected === null ? 0 : Math.floor(selected / REFERENCE_PAGE_SIZE);
+    pages = { ...pages, references, selected };
+    setNavigation(pages);
+  }
   const projection = useMemo(
     () => projectMemory(events, selected, isClock),
     [events, selected, isClock],

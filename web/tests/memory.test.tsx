@@ -297,7 +297,9 @@ test('Strict Mode disables Run while pending and disposes on unmount', async () 
   clients[0].executeMemory.mockReturnValue(pending.promise);
   run();
   expect(screen.getByRole('button', { name: 'Run simulation' })).toBeDisabled();
-  expect(screen.getByRole('status')).toHaveTextContent('Running simulation');
+  expect(screen.getByRole('status', { name: '' })).toHaveTextContent(
+    'Running simulation',
+  );
   fireEvent.submit(
     screen.getByRole('form', { name: 'Page replacement configuration' }),
   );
