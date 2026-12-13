@@ -587,6 +587,12 @@ export type CpuRunResult = { "status": "completed", result: CpuExecutionResult, 
 export type MemoryRunResult = { "status": "completed", result: MemoryExecutionResult, } | { "status": "failed", error: MemoryExecutionError, } | { "status": "malformed", error: MalformedInput, };
 
 /**
+ * Atomic generation outcome with the same failure convention as execution.
+ */
+
+export type GenerationResult<T, E> = { "status": "completed", result: T, } | { "status": "failed", error: E, } | { "status": "malformed", error: MalformedInput, };
+
+/**
  * Deserialization failure; message is diagnostic text, not a stable error code.
  */
 

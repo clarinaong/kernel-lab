@@ -480,3 +480,101 @@ test('memory execution rejects wrong kinds and clone failures without retiring t
   ).rejects.toThrow('Cannot clone');
   expect(worker.terminate).not.toHaveBeenCalled();
 });
+
+test('generation methods correlate requests, expected errors and mixed execution responses', async () => {
+  const pending = [
+    client.generateCpu({
+      seed: 42,
+      processCount: 6,
+      maxArrivalTime: 20,
+      minCpuBurst: 1,
+      maxCpuBurst: 9,
+    }),
+    client.generateCpuPreset({
+      preset: 'mixedBurstLengths',
+      seed: 42,
+      processCount: 7,
+    }),
+    client.generateMemory({ seed: 42, referenceCount: 12, pageCount: 20 }),
+    client.generateMemoryPattern({
+      type: 'repeated',
+      referenceCount: 7,
+      pattern: [4, 0, 4],
+    }),
+    client.generateMemoryLocality({
+      seed: 42,
+      referenceCount: 12,
+      pageCount: 20,
+      workingSetSize: 4,
+      phaseLength: 5,
+      hotAccessPercentage: 80,
+    }),
+  ];
+  expect(worker.requests.map((request) => request.kind)).toEqual([
+    'generateCpu',
+    'generateCpuPreset',
+    'generateMemory',
+    'generateMemoryPattern',
+    'generateMemoryLocality',
+  ]);
+  expect(new Set(worker.requests.map((request) => request.id)).size).toBe(5);
+  for (const request of [...worker.requests].reverse()) {
+    if (
+      request.kind === 'executeCpu' ||
+      request.kind === 'executeMemory' ||
+      request.kind === 'cpu' ||
+      request.kind === 'memory'
+    )
+      throw new Error('Expected generation');
+    worker.respond({
+      id: request.id,
+      kind: request.kind,
+      status: 'success',
+      result: { status: 'malformed', error: { message: request.kind } },
+    });
+  }
+  expect((await Promise.all(pending)).map((result) => result.status)).toEqual(
+    Array(5).fill('malformed'),
+  );
+});
+
+test.each([
+  'dispose',
+  'error',
+  'messageerror',
+  'failure',
+  'mismatch',
+  'postMessage',
+] as const)('generation shares %s failure handling', async (failure) => {
+  if (failure === 'postMessage')
+    worker.postMessage.mockImplementationOnce(() => {
+      throw new Error('postMessage failed');
+    });
+  const pending = client.generateMemoryPattern({
+    type: 'sequential',
+    referenceCount: 5,
+    pageCount: 3,
+    startingPage: 2,
+  });
+  const rejected = expect(pending).rejects.toThrow();
+  if (failure === 'dispose') client.dispose();
+  if (failure === 'error')
+    worker.dispatchEvent(new ErrorEvent('error', { message: 'broken' }));
+  if (failure === 'messageerror')
+    worker.dispatchEvent(new MessageEvent('messageerror'));
+  if (failure === 'failure')
+    worker.respond({
+      id: worker.requests[0].id,
+      status: 'failure',
+      phase: 'initialization',
+      message: 'unavailable',
+    });
+  if (failure === 'mismatch')
+    worker.respond({
+      id: worker.requests[0].id,
+      status: 'success',
+      kind: 'cpu',
+      result: validCpu,
+    });
+  await rejected;
+});

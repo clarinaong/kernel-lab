@@ -1,3 +1,4 @@
+import { GenerationControls } from './generation-controls';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import { Button, Input, Select, Textarea } from '../components/controls';
@@ -27,49 +28,66 @@ export function ExperimentScreen() {
   function updateCpu(key: keyof typeof draft, value: string) {
     state.editCpu({ ...draft, [key]: value });
   }
+  function client(): Pick<
+    ValidationWorkerClient,
+    | 'executeCpu'
+    | 'executeMemory'
+    | 'generateCpu'
+    | 'generateCpuPreset'
+    | 'generateMemory'
+    | 'generateMemoryPattern'
+    | 'generateMemoryLocality'
+  > {
+    async function request<R>(
+      call: (owned: ValidationWorkerClient) => Promise<R>,
+    ): Promise<R> {
+      let owned: ValidationWorkerClient | null = null;
+      try {
+        owned =
+          worker.current ?? (worker.current = new ValidationWorkerClient());
+        return await call(owned);
+      } catch (error) {
+        owned?.dispose();
+        if (worker.current === owned) worker.current = null;
+        throw error;
+      }
+    }
+    return {
+      executeCpu: (input, options) =>
+        request((owned) => owned.executeCpu(input, options)),
+      executeMemory: (input, options) =>
+        request((owned) => owned.executeMemory(input, options)),
+      generateCpu: (input) => request((owned) => owned.generateCpu(input)),
+      generateCpuPreset: (input) =>
+        request((owned) => owned.generateCpuPreset(input)),
+      generateMemory: (input) =>
+        request((owned) => owned.generateMemory(input)),
+      generateMemoryPattern: (input) =>
+        request((owned) => owned.generateMemoryPattern(input)),
+      generateMemoryLocality: (input) =>
+        request((owned) => owned.generateMemoryLocality(input)),
+    };
+  }
   async function run() {
-    if (store.getState().busy) return;
-    const client =
-      worker.current ?? (worker.current = new ValidationWorkerClient());
-    // Retire a worker after transport failure, allowing a later comparison to retry.
-    const execute = {
-      executeCpu: client.executeCpu.bind(client),
-      executeMemory: client.executeMemory.bind(client),
-    };
-    const guarded = {
-      executeCpu: async (...args: Parameters<typeof execute.executeCpu>) => {
-        try {
-          return await execute.executeCpu(...args);
-        } catch (error) {
-          client.dispose();
-          if (worker.current === client) worker.current = null;
-          throw error;
-        }
-      },
-      executeMemory: async (
-        ...args: Parameters<typeof execute.executeMemory>
-      ) => {
-        try {
-          return await execute.executeMemory(...args);
-        } catch (error) {
-          client.dispose();
-          if (worker.current === client) worker.current = null;
-          throw error;
-        }
-      },
-    };
-    await store.getState().run(guarded);
+    if (!store.getState().busy) await store.getState().run(client());
+  }
+  async function generate() {
+    if (!store.getState().busy) await store.getState().generate(client());
   }
   const status =
-    comparison?.status === 'running'
-      ? `Running ${comparison.rows.find((row) => row.status === 'running')?.label ?? 'comparison'}…`
-      : state.busy
-        ? 'Previous computation is finishing. Its response will be ignored; remaining jobs will not start.'
-        : comparison?.status === 'success'
-          ? 'Comparison complete. All algorithms succeeded.'
-          : comparison?.status === 'partial failure'
-            ? 'Comparison finished with failures. Unfinished algorithms are marked not run.'
-            : 'Ready to compare.';
+    state.generationRun?.module === state.module
+      ? 'Generating workload…'
+      : comparison?.status === 'running'
+        ? `Running ${comparison.rows.find((row) => row.status === 'running')?.label ?? 'comparison'}…`
+        : state.busy
+          ? 'Previous computation is finishing. Its response will be ignored; remaining jobs will not start.'
+          : comparison?.status === 'success'
+            ? 'Comparison complete. All algorithms succeeded.'
+            : comparison?.status === 'partial failure'
+              ? 'Comparison finished with failures. Unfinished algorithms are marked not run.'
+              : config.inputMode === 'generated' && !config.materialized
+                ? 'No generated workload is ready. Generate before comparing.'
+                : 'Ready to compare.';
   return (
     <div className="mt-6 space-y-6">
       <Select
@@ -95,6 +113,42 @@ export function ExperimentScreen() {
             }}
           >
             <h2 className="text-xl font-semibold">Configuration</h2>
+            <Select
+              label="Workload source"
+              value={config.inputMode}
+              onChange={(event) =>
+                state.setInputMode(
+                  event.target.value === 'generated' ? 'generated' : 'manual',
+                )
+              }
+            >
+              <option value="manual">Manual</option>
+              <option value="generated">Generated</option>
+            </Select>
+            {config.inputMode === 'generated' &&
+              (cpu ? (
+                <GenerationControls
+                  module="cpu"
+                  draft={state.cpu.generator}
+                  edit={state.editCpuGenerator}
+                  fields={config.generationFields}
+                  error={config.generationError}
+                  busy={state.busy}
+                  generate={() => void generate()}
+                  materialized={config.materialized}
+                />
+              ) : (
+                <GenerationControls
+                  module="memory"
+                  draft={state.memory.generator}
+                  edit={state.editMemoryGenerator}
+                  fields={config.generationFields}
+                  error={config.generationError}
+                  busy={state.busy}
+                  generate={() => void generate()}
+                  materialized={config.materialized}
+                />
+              ))}
             <fieldset className="space-y-3">
               <legend className="font-semibold">Algorithms</legend>
               <p className="text-label">Select at least two algorithms.</p>
@@ -159,13 +213,15 @@ export function ExperimentScreen() {
                     updateCpu('overhead', event.target.value)
                   }
                 />
-                <ProcessEditor
-                  processes={draft.processes}
-                  fields={{}}
-                  onChange={(processes) =>
-                    state.editCpu({ ...draft, processes })
-                  }
-                />
+                {config.inputMode === 'manual' && (
+                  <ProcessEditor
+                    processes={draft.processes}
+                    fields={{}}
+                    onChange={(processes) =>
+                      state.editCpu({ ...draft, processes })
+                    }
+                  />
+                )}
               </>
             ) : (
               <>
@@ -180,18 +236,20 @@ export function ExperimentScreen() {
                     })
                   }
                 />
-                <Textarea
-                  label="Reference string"
-                  rows={5}
-                  helpText="Separate nonnegative integer pages with commas or whitespace. Leave blank for an empty workload."
-                  value={state.memory.draft.references}
-                  onChange={(event) =>
-                    state.editMemory({
-                      ...state.memory.draft,
-                      references: event.target.value,
-                    })
-                  }
-                />
+                {config.inputMode === 'manual' && (
+                  <Textarea
+                    label="Reference string"
+                    rows={5}
+                    helpText="Separate nonnegative integer pages with commas or whitespace. Leave blank for an empty workload."
+                    value={state.memory.draft.references}
+                    onChange={(event) =>
+                      state.editMemory({
+                        ...state.memory.draft,
+                        references: event.target.value,
+                      })
+                    }
+                  />
+                )}
                 <p>
                   Optimal is an offline baseline using future knowledge of the
                   reference string.
@@ -209,7 +267,10 @@ export function ExperimentScreen() {
           <Button
             type="submit"
             form="experiment-configuration"
-            disabled={state.busy}
+            disabled={
+              state.busy ||
+              (config.inputMode === 'generated' && !config.materialized)
+            }
           >
             Compare algorithms
           </Button>

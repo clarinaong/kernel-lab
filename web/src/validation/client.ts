@@ -7,6 +7,8 @@ import type {
   MemoryRunResult,
 } from '../types/generated/inputs';
 import type {
+  GenerationKind,
+  GenerationOperations,
   CpuValidationResult,
   MemoryValidationResult,
   ValidationRequest,
@@ -14,6 +16,12 @@ import type {
 } from './protocol';
 
 type Pending = (
+  | {
+      [K in GenerationKind]: {
+        kind: K;
+        resolve: (result: GenerationOperations[K]['result']) => void;
+      };
+    }[GenerationKind]
   | { kind: 'executeMemory'; resolve: (result: MemoryRunResult) => void }
   | { kind: 'executeCpu'; resolve: (result: CpuRunResult) => void }
   | { kind: 'cpu'; resolve: (result: CpuValidationResult) => void }
@@ -65,6 +73,46 @@ export class ValidationWorkerClient {
   ): Promise<MemoryRunResult> {
     return new Promise((resolve, reject) => {
       this.send({ kind: 'executeMemory', resolve, reject }, input, options);
+    });
+  }
+
+  generateCpu(
+    input: GenerationOperations['generateCpu']['input'],
+  ): Promise<GenerationOperations['generateCpu']['result']> {
+    return new Promise((resolve, reject) => {
+      this.send({ kind: 'generateCpu', resolve, reject }, input);
+    });
+  }
+
+  generateCpuPreset(
+    input: GenerationOperations['generateCpuPreset']['input'],
+  ): Promise<GenerationOperations['generateCpuPreset']['result']> {
+    return new Promise((resolve, reject) => {
+      this.send({ kind: 'generateCpuPreset', resolve, reject }, input);
+    });
+  }
+
+  generateMemory(
+    input: GenerationOperations['generateMemory']['input'],
+  ): Promise<GenerationOperations['generateMemory']['result']> {
+    return new Promise((resolve, reject) => {
+      this.send({ kind: 'generateMemory', resolve, reject }, input);
+    });
+  }
+
+  generateMemoryPattern(
+    input: GenerationOperations['generateMemoryPattern']['input'],
+  ): Promise<GenerationOperations['generateMemoryPattern']['result']> {
+    return new Promise((resolve, reject) => {
+      this.send({ kind: 'generateMemoryPattern', resolve, reject }, input);
+    });
+  }
+
+  generateMemoryLocality(
+    input: GenerationOperations['generateMemoryLocality']['input'],
+  ): Promise<GenerationOperations['generateMemoryLocality']['result']> {
+    return new Promise((resolve, reject) => {
+      this.send({ kind: 'generateMemoryLocality', resolve, reject }, input);
     });
   }
 
@@ -124,6 +172,31 @@ export class ValidationWorkerClient {
     } else if (
       pending.kind === 'executeMemory' &&
       response.kind === 'executeMemory'
+    ) {
+      pending.resolve(response.result);
+    } else if (
+      pending.kind === 'generateCpu' &&
+      response.kind === 'generateCpu'
+    ) {
+      pending.resolve(response.result);
+    } else if (
+      pending.kind === 'generateCpuPreset' &&
+      response.kind === 'generateCpuPreset'
+    ) {
+      pending.resolve(response.result);
+    } else if (
+      pending.kind === 'generateMemory' &&
+      response.kind === 'generateMemory'
+    ) {
+      pending.resolve(response.result);
+    } else if (
+      pending.kind === 'generateMemoryPattern' &&
+      response.kind === 'generateMemoryPattern'
+    ) {
+      pending.resolve(response.result);
+    } else if (
+      pending.kind === 'generateMemoryLocality' &&
+      response.kind === 'generateMemoryLocality'
     ) {
       pending.resolve(response.result);
     } else if (pending.kind === 'cpu' && response.kind === 'cpu') {

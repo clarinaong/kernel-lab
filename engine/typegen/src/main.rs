@@ -85,6 +85,12 @@ fn declarations() -> String {
     );
     append::<kernellab_wasm::CpuRunResult>(&mut output, &config);
     append::<kernellab_wasm::MemoryRunResult>(&mut output, &config);
+    append::<
+        kernellab_wasm::GenerationResult<
+            workloads::GeneratedCpuWorkload,
+            workloads::CpuGenerationError,
+        >,
+    >(&mut output, &config);
     append::<kernellab_wasm::MalformedInput>(&mut output, &config);
     output
         .lines()

@@ -1,7 +1,10 @@
+import { GeneratedPreview } from './generated-preview';
 import { ComparisonTable } from '../components/comparison-table';
 import type { ComparisonColumn } from '../components/comparison-table';
 import { BarComparisonChart } from '../components/statistical-charts';
-import type { Comparison, Row } from './store';
+import { cpuPolicies } from './store';
+import { policies as memoryPolicies } from '../memory/draft';
+import type { Comparison, Row, Snapshot } from './store';
 
 const identity: ComparisonColumn<Row>[] = [
   { id: 'algorithm', header: 'Algorithm', render: (row) => row.label },
@@ -131,7 +134,17 @@ export function ExperimentResults({ comparison }: { comparison: Comparison }) {
             One shared workload in original input order. Only policy settings
             vary.
           </p>
-          {comparison.snapshot.module === 'cpu' ? (
+          {comparison.snapshot.provenance ? (
+            <>
+              <GeneratedPreview value={comparison.snapshot.provenance} />
+              <AlgorithmSettings snapshot={comparison.snapshot} />
+              <p>
+                {comparison.snapshot.module === 'cpu'
+                  ? `Context-switch overhead: ${comparison.snapshot.inputs[0].contextSwitchOverhead} simulated ticks per switch.`
+                  : `Shared frame count: ${comparison.snapshot.inputs[0].frameCount}`}
+              </p>
+            </>
+          ) : comparison.snapshot.module === 'cpu' ? (
             <>
               <p>
                 Context-switch overhead:{' '}
@@ -194,5 +207,25 @@ export function ExperimentResults({ comparison }: { comparison: Comparison }) {
         </details>
       )}
     </div>
+  );
+}
+
+function AlgorithmSettings({ snapshot }: { snapshot: Snapshot }) {
+  return (
+    <ul>
+      {snapshot.inputs.map(({ algorithm }) => (
+        <li key={algorithm.type}>
+          {
+            [...cpuPolicies, ...memoryPolicies].find(
+              (policy) => policy.value === algorithm.type,
+            )?.label
+          }
+          {algorithm.type === 'roundRobin' &&
+            `: quantum ${algorithm.timeQuantum} simulated ticks`}
+          {algorithm.type === 'mlfq' &&
+            `: queue quantums ${algorithm.timeQuantums.join(', ')} simulated ticks; boosts ${algorithm.priorityBoostInterval === null ? 'disabled' : `every ${algorithm.priorityBoostInterval} simulated ticks`}`}
+        </li>
+      ))}
+    </ul>
   );
 }

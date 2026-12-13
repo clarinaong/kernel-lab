@@ -36,3 +36,45 @@ void memory;
 
 const execute: (input: unknown, options: unknown) => CpuRunResult = executeCpu;
 void execute;
+
+import {
+  generateCpu,
+  generateCpuPreset,
+  generateMemory,
+  generateMemoryPattern,
+  generateMemoryLocality,
+} from '../web/src/generated/wasm/kernellab_wasm';
+import type {
+  GenerationResult,
+  GeneratedCpuWorkload,
+  CpuGenerationError,
+  GeneratedCpuPreset,
+  GeneratedMemoryWorkload,
+  MemoryGenerationError,
+  GeneratedMemoryPattern,
+  GeneratedMemoryLocality,
+} from '../web/src/types/generated/inputs';
+const generateCpuCheck: (
+  input: unknown,
+) => GenerationResult<GeneratedCpuWorkload, CpuGenerationError> = generateCpu;
+void generateCpuCheck;
+const generateCpuPresetCheck: (
+  input: unknown,
+) => GenerationResult<GeneratedCpuPreset, CpuGenerationError> =
+  generateCpuPreset;
+void generateCpuPresetCheck;
+const generateMemoryCheck: (
+  input: unknown,
+) => GenerationResult<GeneratedMemoryWorkload, MemoryGenerationError> =
+  generateMemory;
+void generateMemoryCheck;
+const generateMemoryPatternCheck: (
+  input: unknown,
+) => GenerationResult<GeneratedMemoryPattern, MemoryGenerationError> =
+  generateMemoryPattern;
+void generateMemoryPatternCheck;
+const generateMemoryLocalityCheck: (
+  input: unknown,
+) => GenerationResult<GeneratedMemoryLocality, MemoryGenerationError> =
+  generateMemoryLocality;
+void generateMemoryLocalityCheck;

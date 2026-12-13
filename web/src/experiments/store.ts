@@ -1,5 +1,24 @@
+import {
+  initialCpuGenerator,
+  initialMemoryGenerator,
+  parseCpuGenerator,
+  parseMemoryGenerator,
+  executeGeneration,
+  generationFields,
+} from './generation';
+import type {
+  CpuGeneratorDraft,
+  MemoryGeneratorDraft,
+  Materialized,
+  GenerationClient,
+  Fields,
+} from './generation';
 import { createStore } from 'zustand/vanilla';
-import { initialDraft as cpuDraft, parseDraft as parseCpu } from '../cpu/draft';
+import {
+  initialDraft as cpuDraft,
+  parseDraft as parseCpu,
+  validationFields as cpuValidationFields,
+} from '../cpu/draft';
 import type { CpuDraft, Policy } from '../cpu/draft';
 import {
   initialDraft as memoryDraft,
@@ -32,9 +51,10 @@ export type Row = {
   cpu?: AggregateMetrics;
   memory?: MemoryMetrics;
 };
-export type Snapshot =
+export type Snapshot = { provenance?: Materialized } & (
   | { module: 'cpu'; inputs: CpuWorkload[] }
-  | { module: 'memory'; inputs: MemoryWorkload[] };
+  | { module: 'memory'; inputs: MemoryWorkload[] }
+);
 export type Comparison = {
   id: string;
   revision: number;
@@ -42,7 +62,13 @@ export type Comparison = {
   rows: Row[];
   status: 'running' | 'success' | 'partial failure';
 };
-type Configuration<D> = {
+type Configuration<D, G> = {
+  inputMode: 'manual' | 'generated';
+  generator: G;
+  generationRevision: number;
+  materialized?: Materialized;
+  generationFields: Fields;
+  generationError?: string;
   draft: D;
   selected: PolicyName[];
   revision: number;
@@ -51,9 +77,14 @@ type Configuration<D> = {
 };
 type State = {
   module: Module;
-  cpu: Configuration<CpuDraft>;
-  memory: Configuration<MemoryDraft>;
+  cpu: Configuration<CpuDraft, CpuGeneratorDraft>;
+  memory: Configuration<MemoryDraft, MemoryGeneratorDraft>;
   busy: boolean;
+  generationRun?: { module: Module; id: string; revision: number };
+  setInputMode: (mode: 'manual' | 'generated') => void;
+  editCpuGenerator: (draft: CpuGeneratorDraft) => void;
+  editMemoryGenerator: (draft: MemoryGeneratorDraft) => void;
+  generate: (client: GenerationClient) => Promise<void>;
   switchModule: (module: Module) => void;
   editCpu: (draft: CpuDraft) => void;
   editMemory: (draft: MemoryDraft) => void;
@@ -76,10 +107,23 @@ function freeze<T>(value: T): T {
 function snapshot(state: State): Snapshot | string {
   const config = state[state.module];
   if (config.selected.length < 2) return 'Select at least two algorithms.';
+  const generated =
+    config.inputMode === 'generated' ? config.materialized : undefined;
+  if (
+    config.inputMode === 'generated' &&
+    (!generated || generated.module !== state.module)
+  )
+    return 'Generate the workload before comparing algorithms.';
   if (state.module === 'cpu') {
     const draft = state.cpu.draft;
-    const shared = parseCpu({ ...draft, policy: 'fcfs' });
+    const shared = parseCpu({
+      ...draft,
+      policy: 'fcfs',
+      processes: generated ? [] : draft.processes,
+    });
     if (!shared.input) return Object.values(shared.errors).join(' ');
+    if (generated?.module === 'cpu')
+      shared.input.processes = generated.workload.processes;
     const inputs: CpuWorkload[] = [];
     for (const { value } of cpuPolicies) {
       if (!config.selected.includes(value)) continue;
@@ -94,11 +138,17 @@ function snapshot(state: State): Snapshot | string {
       if (!settings.input) return Object.values(settings.errors).join(' ');
       inputs.push({ ...shared.input, algorithm: settings.input.algorithm });
     }
-    return freeze({ module: 'cpu', inputs });
+    return freeze({ module: 'cpu', inputs, provenance: generated });
   }
-  const shared = parseMemory(state.memory.draft);
+  const shared = parseMemory({
+    ...state.memory.draft,
+    references: generated ? '' : state.memory.draft.references,
+  });
   if (!shared.input) return Object.values(shared.errors).join(' ');
+  if (generated?.module === 'memory')
+    shared.input.references = generated.workload.references;
   return freeze({
+    provenance: generated,
     module: 'memory',
     inputs: memoryPolicies
       .filter(({ value }) => config.selected.includes(value))
@@ -108,19 +158,38 @@ function snapshot(state: State): Snapshot | string {
 
 export function createExperimentStore() {
   let generation = 0;
+  let generationEpoch = 0;
   let activeId: string | undefined;
   return createStore<State>((set, get) => ({
     module: 'cpu',
-    cpu: { draft: cpuDraft(), selected: ['fcfs', 'sjf'], revision: 0 },
-    memory: { draft: memoryDraft(), selected: ['fifo', 'lru'], revision: 0 },
+    cpu: {
+      draft: cpuDraft(),
+      selected: ['fcfs', 'sjf'],
+      revision: 0,
+      inputMode: 'manual',
+      generator: initialCpuGenerator(),
+      generationRevision: 0,
+      generationFields: {},
+    },
+    memory: {
+      draft: memoryDraft(),
+      selected: ['fifo', 'lru'],
+      revision: 0,
+      inputMode: 'manual',
+      generator: initialMemoryGenerator(),
+      generationRevision: 0,
+      generationFields: {},
+    },
     busy: false,
     switchModule(module) {
       const current = get();
       if (current.module === module) return;
       generation++;
+      generationEpoch++;
       const previous = current[current.module];
       set({
         module,
+        generationRun: undefined,
         [current.module]: {
           ...previous,
           comparison:
@@ -169,12 +238,169 @@ export function createExperimentStore() {
         },
       });
     },
+    setInputMode(inputMode) {
+      const module = get().module;
+      const config = get()[module];
+      if (config.inputMode === inputMode) return;
+      generation++;
+      generationEpoch++;
+      set({
+        generationRun: undefined,
+        [module]: {
+          ...config,
+          inputMode,
+          revision: config.revision + 1,
+          comparison: undefined,
+          error: undefined,
+        },
+      });
+    },
+    editCpuGenerator(generator) {
+      generationEpoch++;
+      if (get().module === 'cpu') generation++;
+      const config = get().cpu;
+      set({
+        generationRun: undefined,
+        cpu: {
+          ...config,
+          generator,
+          generationRevision: config.generationRevision + 1,
+          revision: config.revision + 1,
+          materialized: undefined,
+          comparison: undefined,
+          generationFields: {},
+          generationError: undefined,
+          error: undefined,
+        },
+      });
+    },
+    editMemoryGenerator(generator) {
+      generationEpoch++;
+      if (get().module === 'memory') generation++;
+      const config = get().memory;
+      set({
+        generationRun: undefined,
+        memory: {
+          ...config,
+          generator,
+          generationRevision: config.generationRevision + 1,
+          revision: config.revision + 1,
+          materialized: undefined,
+          comparison: undefined,
+          generationFields: {},
+          generationError: undefined,
+          error: undefined,
+        },
+      });
+    },
+    async generate(client) {
+      if (get().busy) return;
+      const state = get();
+      const module = state.module;
+      const config = state[module];
+      if (config.inputMode !== 'generated') return;
+      const parsed =
+        module === 'cpu'
+          ? parseCpuGenerator(state.cpu.generator)
+          : parseMemoryGenerator(state.memory.generator);
+      if (!parsed.job) {
+        set({
+          [module]: {
+            ...config,
+            generationFields: parsed.fields,
+            generationError: 'Check generation settings.',
+          },
+        });
+        return;
+      }
+      const token = ++generationEpoch;
+      const id = crypto.randomUUID();
+      activeId = id;
+      const revision = config.generationRevision;
+      set({
+        busy: true,
+        generationRun: { module, id, revision },
+        [module]: {
+          ...config,
+          materialized: undefined,
+          comparison: undefined,
+          generationFields: {},
+          generationError: undefined,
+          error: undefined,
+        },
+      });
+      const current = () =>
+        token === generationEpoch &&
+        get().module === module &&
+        get()[module].inputMode === 'generated' &&
+        get()[module].generationRevision === revision &&
+        get().generationRun?.id === id;
+      try {
+        const response = await executeGeneration(client, parsed.job);
+        if (!current()) return;
+        if (response.status === 'completed') {
+          const workload = response.result;
+          const materialized: Materialized =
+            'processes' in workload
+              ? { module: 'cpu', workload }
+              : { module: 'memory', workload };
+          if (materialized.module !== module)
+            throw new Error('Unexpected workload module.');
+          set({
+            [module]: { ...get()[module], materialized: freeze(materialized) },
+          });
+        } else {
+          const error = response.error;
+          const fields =
+            response.status === 'failed' &&
+            'type' in error &&
+            error.type === 'invalidConfiguration'
+              ? generationFields(error.errors)
+              : response.status === 'failed' &&
+                  'type' in error &&
+                  error.type === 'invalidProcesses'
+                ? {
+                    '/maxCpuBurst': Object.values(
+                      cpuValidationFields(error.errors),
+                    ).join(' '),
+                  }
+                : {};
+          set({
+            [module]: {
+              ...get()[module],
+              generationFields: fields,
+              generationError:
+                response.status === 'malformed'
+                  ? response.error.message
+                  : Object.keys(fields).length
+                    ? 'Check generation settings.'
+                    : `Generation failed: ${response.error.type}`,
+            },
+          });
+        }
+      } catch (error) {
+        if (current())
+          set({
+            [module]: {
+              ...get()[module],
+              generationError: `Worker failure: ${error instanceof Error ? error.message : String(error)}`,
+            },
+          });
+      } finally {
+        if (activeId === id) {
+          activeId = undefined;
+          set({ busy: false, generationRun: undefined });
+        }
+      }
+    },
     abandon() {
       generation++;
+      generationEpoch++;
       activeId = undefined;
       const state = get();
       set({
         busy: false,
+        generationRun: undefined,
         [state.module]: {
           ...state[state.module],
           comparison:

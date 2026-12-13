@@ -1,4 +1,9 @@
 import init, {
+  generateCpu,
+  generateCpuPreset,
+  generateMemory,
+  generateMemoryPattern,
+  generateMemoryLocality,
   executeCpu,
   executeMemory,
   validateCpuInput,
@@ -44,6 +49,41 @@ async function validate(request: ValidationRequest) {
         kind: request.kind,
         status: 'success',
         result: executeMemory(request.input, request.options),
+      });
+    } else if (request.kind === 'generateCpu') {
+      reply({
+        id: request.id,
+        kind: request.kind,
+        status: 'success',
+        result: generateCpu(request.input),
+      });
+    } else if (request.kind === 'generateCpuPreset') {
+      reply({
+        id: request.id,
+        kind: request.kind,
+        status: 'success',
+        result: generateCpuPreset(request.input),
+      });
+    } else if (request.kind === 'generateMemory') {
+      reply({
+        id: request.id,
+        kind: request.kind,
+        status: 'success',
+        result: generateMemory(request.input),
+      });
+    } else if (request.kind === 'generateMemoryPattern') {
+      reply({
+        id: request.id,
+        kind: request.kind,
+        status: 'success',
+        result: generateMemoryPattern(request.input),
+      });
+    } else if (request.kind === 'generateMemoryLocality') {
+      reply({
+        id: request.id,
+        kind: request.kind,
+        status: 'success',
+        result: generateMemoryLocality(request.input),
       });
     } else if (request.kind === 'cpu') {
       reply({
