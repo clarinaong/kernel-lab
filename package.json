@@ -32,7 +32,10 @@
     "format": "prettier --write \"web/**/*.{js,jsx,ts,tsx,mjs,cjs,json,css,html}\" package.json eslint.config.mjs prettier.config.mjs",
     "build:wasm": "node scripts/wasm.mjs build",
     "test:wasm": "node scripts/wasm.mjs test",
-    "test:browser": "npm run test:browser --workspace web"
+    "test:browser": "npm run test:browser --workspace web",
+    "bench:browser": "node --experimental-strip-types web/benchmarks/run.ts",
+    "bench:browser:smoke": "node --experimental-strip-types web/benchmarks/run.ts --smoke",
+    "bench:browser:stress": "node --experimental-strip-types web/benchmarks/run.ts --stress"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
