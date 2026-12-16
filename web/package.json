@@ -12,7 +12,8 @@
     "preview": "vite preview",
     "predev": "npm run build:wasm --prefix ..",
     "prebuild": "npm run build:wasm --prefix ..",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "test:static": "playwright test --config playwright.static.config.ts"
   },
   "dependencies": {
     "react": "19.3.1",

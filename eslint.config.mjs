@@ -20,7 +20,11 @@ export default defineConfig([
     'target/**',
   ]),
   {
-    files: ['web/**/*.{js,jsx,mjs,cjs,ts,tsx}', '*.config.mjs'],
+    files: [
+      'web/**/*.{js,jsx,mjs,cjs,ts,tsx}',
+      '*.config.mjs',
+      'scripts/*.mjs',
+    ],
     extends: [js.configs.recommended],
   },
   {
@@ -37,7 +41,7 @@ export default defineConfig([
     languageOptions: { globals: globals.browser },
   },
   {
-    files: ['web/*.config.ts', '*.config.mjs'],
+    files: ['web/*.config.ts', '*.config.mjs', 'scripts/*.mjs'],
     languageOptions: { globals: globals.node },
   },
   prettier,

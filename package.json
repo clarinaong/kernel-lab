@@ -27,15 +27,16 @@
     "bench:scheduling": "cargo bench --locked --package kernellab-core --bench scheduling",
     "bench:scheduling:smoke": "cargo bench --locked --package kernellab-core --bench scheduling -- --test",
     "check:rust": "npm run check:rust:format && npm run check:rust:lint && npm run test:rust && npm run build:rust",
-    "lint": "eslint web eslint.config.mjs prettier.config.mjs --max-warnings 0",
-    "format:check": "prettier --check \"web/**/*.{js,jsx,ts,tsx,mjs,cjs,json,css,html}\" package.json eslint.config.mjs prettier.config.mjs",
-    "format": "prettier --write \"web/**/*.{js,jsx,ts,tsx,mjs,cjs,json,css,html}\" package.json eslint.config.mjs prettier.config.mjs",
+    "lint": "eslint web scripts/static-site.mjs eslint.config.mjs prettier.config.mjs --max-warnings 0",
+    "format:check": "prettier --check \"web/**/*.{js,jsx,ts,tsx,mjs,cjs,json,css,html}\" package.json eslint.config.mjs prettier.config.mjs scripts/static-site.mjs",
+    "format": "prettier --write \"web/**/*.{js,jsx,ts,tsx,mjs,cjs,json,css,html}\" package.json eslint.config.mjs prettier.config.mjs scripts/static-site.mjs",
     "build:wasm": "node scripts/wasm.mjs build",
     "test:wasm": "node scripts/wasm.mjs test",
     "test:browser": "npm run test:browser --workspace web",
     "bench:browser": "node --experimental-strip-types web/benchmarks/run.ts",
     "bench:browser:smoke": "node --experimental-strip-types web/benchmarks/run.ts --smoke",
-    "bench:browser:stress": "node --experimental-strip-types web/benchmarks/run.ts --stress"
+    "bench:browser:stress": "node --experimental-strip-types web/benchmarks/run.ts --stress",
+    "test:static": "npm run test:static --workspace web"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

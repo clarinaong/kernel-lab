@@ -86,11 +86,10 @@ jobs:
           npm_config_ignore_scripts: 'true'
         run: npm run test:browser
 
-      - name: Test worker integration with non-root base
-        env:
-          npm_config_ignore_scripts: 'true'
-          KERNELLAB_TEST_NESTED_BASE: '1'
-        run: npm run test:browser
+      # Separate cold builds regenerate bindings and application output from
+      # source; ordinary file servers exercise both bases without SPA rewrites.
+      - name: Verify clean static builds at root and non-root paths
+        run: npm run test:static
 
       - name: Upload browser failure reports
         if: failure()
@@ -100,5 +99,7 @@ jobs:
           path: |
             web/playwright-report/
             web/test-results/
+            target/static-report/
+            target/static-tests/
           if-no-files-found: ignore
           retention-days: 3
