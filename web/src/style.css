@@ -180,17 +180,24 @@ textarea.field-control {
   border-color: var(--accent);
 }
 .field-control:disabled,
-.button:disabled {
+.button:disabled,
+.button[aria-disabled='true'] {
   cursor: not-allowed;
   background: var(--page);
   border-color: var(--border);
   color: var(--secondary);
 }
+.theme-control {
+  min-width: 0;
+  max-width: 100%;
+}
 .theme-control .form-field {
+  flex-wrap: wrap;
   flex-direction: row;
   align-items: center;
 }
 .theme-control .field-control {
+  max-width: 100%;
   width: auto;
   padding: 0.25rem 0.5rem;
   font-size: var(--text-label);
@@ -458,4 +465,19 @@ textarea.field-control {
 }
 .memory-page-jump > .button {
   margin-top: 1.75rem;
+}
+
+/* Keep long saved names and route headings within the reflow viewport. */
+main {
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -91,7 +91,7 @@ export default function App() {
       </a>
       <header className="border-b border-border px-6 py-6 sm:px-8">
         <div className="mx-auto max-w-5xl">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <a className="text-xl font-semibold tracking-tight" href="#/">
               KernelLab
             </a>

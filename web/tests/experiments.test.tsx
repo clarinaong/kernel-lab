@@ -410,7 +410,9 @@ test('malformed and semantic engine errors stay associated with their algorithms
   await store.getState().run(worker);
   const rows = store.getState().cpu.comparison!.rows;
   expect(rows[0].error).toBe('Malformed workload');
-  expect(rows[1].error).toContain('/processes/0/id: BlankIdentifier');
+  expect(rows[1].error).toContain(
+    'Process 1 identifier: Enter a process identifier.',
+  );
   expect(
     rows.every((row) => row.status === 'failed' && row.cpu === undefined),
   ).toBe(true);

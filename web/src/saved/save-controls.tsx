@@ -27,6 +27,8 @@ export function SaveControls({
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const nameInput = useRef<HTMLInputElement>(null);
+  const [nameError, setNameError] = useState('');
   const lock = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -37,6 +39,12 @@ export function SaveControls({
   }, []);
   async function save() {
     if (lock.current) return;
+    if (!name.trim() || name.trim().length > 200) {
+      setNameError('Enter a name from 1 to 200 characters.');
+      nameInput.current?.focus();
+      return;
+    }
+    setNameError('');
     lock.current = true;
     setPending(true);
     setError('');
@@ -64,11 +72,16 @@ export function SaveControls({
             clearing can remove saved experiments.
           </p>
           <Input
+            ref={nameInput}
             label="Experiment name"
+            error={nameError}
             helpText="Optional for exports; required when saving locally."
             value={name}
             maxLength={200}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              setNameError('');
+            }}
           />
           <Button disabled={pending} onClick={() => void save()}>
             {pending ? 'Saving…' : 'Save experiment'}

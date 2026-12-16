@@ -9,7 +9,11 @@ import { useStore } from 'zustand';
 import { Button, Input, Select, Textarea } from '../components/controls';
 import { ExperimentLayout } from '../components/layouts';
 import { ProcessEditor } from '../cpu/process-editor';
-import { policies as memoryPolicies } from '../memory/draft';
+import {
+  policies as memoryPolicies,
+  parseDraft as parseMemory,
+} from '../memory/draft';
+import { parseDraft as parseCpu, type FieldErrors } from '../cpu/draft';
 import { ValidationWorkerClient } from '../validation/client';
 import { cpuPolicies, createExperimentStore } from './store';
 import { ExperimentResults } from './results';
@@ -36,6 +40,39 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
   const draft = state.cpu.draft;
   const sweeping = config.experimentMode === 'sweep';
   const quantumSweep = sweeping && config.sweep.parameter === 'quantum';
+  const fields: FieldErrors = {};
+  if (config.error) {
+    if (cpu) {
+      const policies = quantumSweep
+        ? ['roundRobin' as const]
+        : state.cpu.selected;
+      for (const policy of cpuPolicies.filter((item) =>
+        policies.includes(item.value),
+      )) {
+        const parsed = parseCpu({
+          ...draft,
+          policy: policy.value,
+          processes: config.inputMode === 'manual' ? draft.processes : [],
+          overhead:
+            sweeping && config.sweep.parameter === 'overhead'
+              ? '0'
+              : draft.overhead,
+          quantum: quantumSweep ? '1' : draft.quantum,
+        });
+        Object.assign(fields, parsed.errors);
+      }
+    } else {
+      Object.assign(
+        fields,
+        parseMemory({
+          ...state.memory.draft,
+          frames: sweeping ? '1' : state.memory.draft.frames,
+          references:
+            config.inputMode === 'manual' ? state.memory.draft.references : '',
+        }).errors,
+      );
+    }
+  }
   const activeRow = comparison?.rows.find(
     (row) => (row.jobId ?? row.policy) === comparison.activeJob,
   );
@@ -241,6 +278,7 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
                 {config.selected.includes('roundRobin') && !quantumSweep && (
                   <Input
                     label="Time quantum"
+                    error={fields['/algorithm/timeQuantum']}
                     helpText="Simulated ticks per Round Robin time slice."
                     value={draft.quantum}
                     onChange={(event) =>
@@ -252,6 +290,17 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
                   <>
                     <Input
                       label="Queue quantums"
+                      error={
+                        Object.entries(fields)
+                          .filter(([key]) =>
+                            key.startsWith('/algorithm/timeQuantums'),
+                          )
+                          .map(
+                            ([key, message]) =>
+                              `Queue ${Number(key.split('/')[3]) + 1}: ${message}`,
+                          )
+                          .join(' ') || undefined
+                      }
                       helpText="Comma-separated simulated ticks, highest to lowest priority."
                       value={draft.quantums}
                       onChange={(event) =>
@@ -260,6 +309,7 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
                     />
                     <Input
                       label="Priority-boost interval"
+                      error={fields['/algorithm/priorityBoostInterval']}
                       helpText="Simulated ticks between boosts. Leave blank to disable boosts."
                       value={draft.boost}
                       onChange={(event) =>
@@ -271,6 +321,7 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
                 {!(sweeping && config.sweep.parameter === 'overhead') && (
                   <Input
                     label="Context-switch overhead"
+                    error={fields['/contextSwitchOverhead']}
                     inputMode="numeric"
                     helpText="Shared simulated ticks per context switch."
                     value={draft.overhead}
@@ -282,7 +333,7 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
                 {config.inputMode === 'manual' && (
                   <ProcessEditor
                     processes={draft.processes}
-                    fields={{}}
+                    fields={fields}
                     onChange={(processes) =>
                       state.editCpu({ ...draft, processes })
                     }
@@ -294,6 +345,7 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
                 {!sweeping && (
                   <Input
                     label="Number of page frames"
+                    error={fields['/frameCount']}
                     inputMode="numeric"
                     value={state.memory.draft.frames}
                     onChange={(event) =>
@@ -307,6 +359,7 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
                 {config.inputMode === 'manual' && (
                   <Textarea
                     label="Reference string"
+                    error={fields['/references']}
                     rows={5}
                     helpText="Separate nonnegative integer pages with commas or whitespace. Leave blank for an empty workload."
                     value={state.memory.draft.references}

@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import { Button, Input } from '../components/controls';
 import type { ProcessDraft, FieldErrors } from './draft';
 
@@ -12,6 +12,21 @@ export function ProcessEditor({
   onChange: (processes: ProcessDraft[]) => void;
 }) {
   const id = useId();
+  const editor = useRef<HTMLFieldSetElement>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  const focusRow = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (focusRow.current === null) return;
+    const rows =
+      editor.current?.querySelectorAll<HTMLFieldSetElement>(
+        '[data-process-key]',
+      );
+    const target = [...(rows ?? [])].find(
+      (row) => row.dataset.processKey === focusRow.current,
+    );
+    (target?.querySelector('input') ?? add.current)?.focus();
+    focusRow.current = null;
+  }, [processes]);
   function process(
     key: string,
     field: keyof Omit<ProcessDraft, 'key'>,
@@ -25,6 +40,7 @@ export function ProcessEditor({
   }
   return (
     <fieldset
+      ref={editor}
       className="min-w-0 space-y-4"
       aria-describedby={
         fields['/processes'] ? `${id}-process-errors` : undefined
@@ -42,6 +58,7 @@ export function ProcessEditor({
       {processes.map((row, index) => (
         <fieldset
           key={row.key}
+          data-process-key={row.key}
           className="min-w-0 space-y-3 border-t border-border pt-4"
         >
           <legend className="px-1 text-label font-semibold">
@@ -76,9 +93,11 @@ export function ProcessEditor({
           <Button
             appearance="secondary"
             aria-label={`Remove process ${index + 1}`}
-            onClick={() =>
-              onChange(processes.filter((item) => item.key !== row.key))
-            }
+            onClick={() => {
+              focusRow.current =
+                processes[index + 1]?.key ?? processes[index - 1]?.key ?? '';
+              onChange(processes.filter((item) => item.key !== row.key));
+            }}
           >
             Remove process
           </Button>
@@ -86,17 +105,20 @@ export function ProcessEditor({
       ))}
       <Button
         appearance="secondary"
-        onClick={() =>
+        ref={add}
+        onClick={() => {
+          const key = crypto.randomUUID();
+          focusRow.current = key;
           onChange([
             ...processes,
             {
-              key: crypto.randomUUID(),
+              key,
               id: '',
               arrivalTime: '0',
               cpuBurst: '1',
             },
-          ])
-        }
+          ]);
+        }}
       >
         Add process
       </Button>

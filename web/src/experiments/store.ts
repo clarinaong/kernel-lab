@@ -1,4 +1,4 @@
-import { captureConfiguration } from './configuration';
+import { captureConfiguration, describeInputErrors } from './configuration';
 import type { SavedRecord } from '../saved/records';
 import { initialSweep, parseSweep } from './sweep';
 import type { SweepDraft, SweepPlan } from './sweep';
@@ -202,7 +202,7 @@ function comparisonSnapshot(state: State): Snapshot | string {
       policy: 'fcfs',
       processes: generated ? [] : draft.processes,
     });
-    if (!shared.input) return Object.values(shared.errors).join(' ');
+    if (!shared.input) return describeInputErrors(shared.errors);
     if (generated?.module === 'cpu')
       shared.input.processes = generated.workload.processes;
     const inputs: CpuWorkload[] = [];
@@ -216,7 +216,7 @@ function comparisonSnapshot(state: State): Snapshot | string {
         overhead: '0',
         policy: value,
       });
-      if (!settings.input) return Object.values(settings.errors).join(' ');
+      if (!settings.input) return describeInputErrors(settings.errors);
       inputs.push({ ...shared.input, algorithm: settings.input.algorithm });
     }
     return freeze({ module: 'cpu', inputs, provenance: generated });
@@ -226,7 +226,7 @@ function comparisonSnapshot(state: State): Snapshot | string {
     ...(config.experimentMode === 'sweep' ? { frames: '1' } : {}),
     references: generated ? '' : state.memory.draft.references,
   });
-  if (!shared.input) return Object.values(shared.errors).join(' ');
+  if (!shared.input) return describeInputErrors(shared.errors);
   if (generated?.module === 'memory')
     shared.input.references = generated.workload.references;
   return freeze({
@@ -776,7 +776,7 @@ export function createExperimentStore() {
                 response.status === 'malformed'
                   ? response.error.message
                   : response.error.type === 'invalidInput'
-                    ? `Invalid input: ${response.error.errors.map((error) => `${error.field}: ${error.code}`).join('; ')}`
+                    ? `Invalid input: ${describeInputErrors(cpuValidationFields(response.error.errors))}`
                     : response.error.type === 'executionLimitExceeded'
                       ? 'Execution limit exceeded (processing work or retained output). Reduce the workload or adjust policy settings.'
                       : response.error.type;

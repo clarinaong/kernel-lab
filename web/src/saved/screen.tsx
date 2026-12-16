@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../components/controls';
 import { validateRestoredInputs } from './restore';
 import { ValidationWorkerClient } from '../validation/client';
@@ -14,6 +14,13 @@ export function SavedExperimentsScreen({
   storage?: ExperimentStorage;
 }) {
   const adapter = useRef(storage);
+  const id = useId();
+  const list = useRef<HTMLUListElement>(null);
+  const refresh = useRef<HTMLButtonElement>(null);
+  const focusTarget = useRef<{
+    index: number;
+    action: 'delete' | 'keep' | 'first';
+  } | null>(null);
   const [entries, setEntries] = useState<SavedEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -23,6 +30,17 @@ export function SavedExperimentsScreen({
   const epoch = useRef({ value: 0 });
   const lock = useRef(false);
   const worker = useRef<ValidationWorkerClient | null>(null);
+  useLayoutEffect(() => {
+    if (!focusTarget.current || busy || loading) return;
+    const { index, action } = focusTarget.current;
+    const row = list.current?.children[index];
+    const selector =
+      action === 'first' ? 'button' : `[data-action="${action}"]`;
+    (
+      row?.querySelector<HTMLButtonElement>(selector) ?? refresh.current
+    )?.focus();
+    focusTarget.current = null;
+  }, [entries, confirm, busy, loading]);
   async function load() {
     const token = ++epoch.current.value;
     setLoading(true);
@@ -68,6 +86,10 @@ export function SavedExperimentsScreen({
       if (remove) {
         await adapter.current.delete(entry.key);
         if (token === epoch.current.value) {
+          focusTarget.current = {
+            index: Math.min(entries.indexOf(entry), entries.length - 2),
+            action: 'first',
+          };
           setEntries((all) => all.filter((item) => item !== entry));
           setConfirm(undefined);
           setNotice('Saved experiment deleted.');
@@ -97,19 +119,26 @@ export function SavedExperimentsScreen({
       {loading && <p role="status">Loading saved experiments…</p>}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {!loading && (
-        <Button disabled={busy} onClick={() => void load()}>
-          Refresh saved experiments
-        </Button>
-      )}
+      <Button
+        ref={refresh}
+        aria-disabled={busy || loading}
+        onClick={() => {
+          if (!busy && !loading) void load();
+        }}
+      >
+        Refresh saved experiments
+      </Button>
       {!loading && !error && entries.length === 0 && (
         <p>
           No saved experiments yet. Run an experiment, then save its results.
         </p>
       )}
-      <ul className="space-y-6">
+      <ul ref={list} className="space-y-6">
         {entries.map((entry, index) => (
-          <li key={index} className="border border-border p-4 space-y-3">
+          <li
+            key={JSON.stringify(entry.key)}
+            className="border border-border p-4 space-y-3"
+          >
             {entry.record ? (
               <>
                 <h2 className="text-xl font-semibold break-words">
@@ -151,7 +180,7 @@ export function SavedExperimentsScreen({
             )}
             {confirm === entry.key ? (
               <div className="space-y-3">
-                <p className="break-words">
+                <p id={`${id}-delete-${index}`} className="break-words">
                   Delete{' '}
                   {entry.record
                     ? `“${entry.record.name}”`
@@ -160,13 +189,18 @@ export function SavedExperimentsScreen({
                 </p>
                 <Button
                   disabled={busy || loading}
+                  aria-describedby={`${id}-delete-${index}`}
                   onClick={() => void act(entry, true)}
                 >
                   Confirm delete
                 </Button>{' '}
                 <Button
                   disabled={busy || loading}
-                  onClick={() => setConfirm(undefined)}
+                  data-action="keep"
+                  onClick={() => {
+                    focusTarget.current = { index, action: 'delete' };
+                    setConfirm(undefined);
+                  }}
                 >
                   Keep record
                 </Button>
@@ -175,7 +209,11 @@ export function SavedExperimentsScreen({
               <Button
                 className="max-w-full break-all whitespace-normal"
                 disabled={busy || loading}
-                onClick={() => setConfirm(entry.key)}
+                data-action="delete"
+                onClick={() => {
+                  focusTarget.current = { index, action: 'keep' };
+                  setConfirm(entry.key);
+                }}
               >
                 Delete {entry.record?.name ?? 'unavailable record'}
               </Button>

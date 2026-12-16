@@ -256,14 +256,13 @@ function Inspection({
                         : 'secondary'
                     }
                     className={`memory-reference memory-reference-${reference.outcome}`}
-                    aria-label={`Reference ${reference.referenceIndex}, page ${reference.page}: ${reference.outcome === 'hit' ? 'Hit' : 'Fault'}`}
                     aria-pressed={selected === reference.referenceIndex}
                     onClick={() => onSelect(reference.referenceIndex)}
                   >
                     <span className="block numeric-data">
-                      #{count(reference.referenceIndex)} · Page{' '}
-                      {count(reference.page)}
-                    </span>
+                      Reference {count(reference.referenceIndex)}, page{' '}
+                      {count(reference.page)}:
+                    </span>{' '}
                     <span className="block text-label">
                       {reference.outcome === 'hit' ? 'Hit' : 'Fault'}
                     </span>
