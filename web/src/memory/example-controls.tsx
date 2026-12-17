@@ -21,7 +21,7 @@ export function MemoryExampleControls({
   return (
     <section
       aria-label="Page replacement educational examples"
-      className="space-y-3"
+      className="example-controls space-y-3"
     >
       <h3 className="font-semibold">Educational examples</h3>
       <p className="text-label text-secondary">

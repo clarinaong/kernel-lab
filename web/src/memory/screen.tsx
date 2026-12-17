@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import { Button, Input, Select, Textarea } from '../components/controls';
+import { Input, Select, Textarea } from '../components/controls';
 import { LearnLayout } from '../components/layouts';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { ValidationWorkerClient } from '../validation/client';
@@ -54,6 +54,7 @@ export function MemoryScreen() {
       <LearnLayout
         configuration={
           <form
+            id="memory-configuration"
             aria-label="Page replacement configuration"
             noValidate
             className="space-y-6"
@@ -63,11 +64,7 @@ export function MemoryScreen() {
             }}
           >
             <h2 className="text-xl font-semibold">Configuration</h2>
-            <MemoryExampleControls
-              loadedExampleId={state.loadedExampleId}
-              exampleModified={state.exampleModified}
-              loadExample={state.loadExample}
-            />
+
             {state.error && (
               <ErrorState
                 announce
@@ -82,9 +79,7 @@ export function MemoryScreen() {
                 message={state.error.message}
               />
             )}
-            <Button type="submit" disabled={state.status === 'running'}>
-              Run simulation
-            </Button>
+
             <div className={runStatus ? undefined : 'sr-only'}>
               <LoadingState label={runStatus} />
             </div>
@@ -119,6 +114,11 @@ export function MemoryScreen() {
               error={state.fields['/references']}
               onChange={(event) => update('references', event.target.value)}
             />
+            <MemoryExampleControls
+              loadedExampleId={state.loadedExampleId}
+              exampleModified={state.exampleModified}
+              loadExample={state.loadExample}
+            />
           </form>
         }
         visualization={
@@ -128,7 +128,13 @@ export function MemoryScreen() {
             onSelect={state.selectReference}
           />
         }
-        playback={<MemoryPlaybackControls {...state} />}
+        playback={
+          <MemoryPlaybackControls
+            {...state}
+            runForm="memory-configuration"
+            runBusy={state.status === 'running'}
+          />
+        }
         explanation={
           <p className="max-w-prose text-secondary">
             Optimal uses future knowledge of the reference string. It is a

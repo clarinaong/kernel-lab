@@ -1,3 +1,4 @@
+import { navigateTo } from './navigation';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -8,13 +9,24 @@ async function audit(page: Page) {
   expect(result.violations).toEqual([]);
 }
 async function reflow(page: Page) {
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
+  const size = await page.evaluate(() => ({
+    width: innerWidth,
+    content: document.documentElement.scrollWidth,
+  }));
+  expect(size.content, JSON.stringify(size)).toBeLessThanOrEqual(size.width);
 }
 async function tabTo(page: Page, target: Locator) {
+  if (
+    !(await target.isVisible()) &&
+    (await page
+      .getByRole('button', { name: 'Open navigation', exact: true })
+      .isVisible())
+  ) {
+    await activate(
+      page,
+      page.getByRole('button', { name: 'Open navigation', exact: true }),
+    );
+  }
   for (let index = 0; index < 120; index++) {
     if (await target.evaluate((element) => element === document.activeElement))
       return;
@@ -375,9 +387,7 @@ test('deleting middle and last saved records focuses a surviving record; refresh
       page.getByText(`Saved “${name}” locally.`, { exact: false }),
     ).toBeVisible();
   }
-  await page
-    .getByRole('link', { name: 'Saved Experiments', exact: true })
-    .click();
+  await navigateTo(page, 'Saved Experiments');
   // The list orders the newest record first.
   await activate(
     page,

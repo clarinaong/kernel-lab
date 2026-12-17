@@ -108,7 +108,7 @@ for (const theme of ['light', 'dark']) {
         await expect(control).toHaveCSS('outline-width', '2px');
         await expect(control).toHaveCSS(
           'outline-color',
-          theme === 'dark' ? 'rgb(96, 165, 250)' : 'rgb(29, 78, 216)',
+          theme === 'dark' ? 'rgb(193, 166, 250)' : 'rgb(89, 53, 172)',
         );
         if (control === name) await page.keyboard.type('Test');
         if (control === amount) {
@@ -151,17 +151,17 @@ for (const theme of ['light', 'dark']) {
       await name.hover();
       await expect(name).toHaveCSS(
         'border-color',
-        theme === 'dark' ? 'rgb(147, 197, 253)' : 'rgb(29, 78, 216)',
+        theme === 'dark' ? 'rgb(213, 193, 255)' : 'rgb(89, 53, 172)',
       );
       await secondary.hover();
       await expect(secondary).toHaveCSS(
         'background-color',
-        theme === 'dark' ? 'rgb(15, 23, 42)' : 'rgb(248, 250, 252)',
+        theme === 'dark' ? 'rgb(22, 23, 27)' : 'rgb(249, 248, 245)',
       );
       await submit.hover();
       await expect(submit).toHaveCSS(
         'background-color',
-        theme === 'dark' ? 'rgb(191, 219, 254)' : 'rgb(30, 64, 175)',
+        theme === 'dark' ? 'rgb(128, 91, 221)' : 'rgb(78, 48, 159)',
       );
       await expectTextContrast(submit);
       await secondary.click();
@@ -171,7 +171,7 @@ for (const theme of ['light', 'dark']) {
       );
       await expect(amount).toHaveCSS(
         'border-color',
-        theme === 'dark' ? 'rgb(252, 165, 165)' : 'rgb(185, 28, 28)',
+        theme === 'dark' ? 'rgb(255, 156, 175)' : 'rgb(172, 38, 59)',
       );
       await page.getByRole('button', { name: 'Clear error' }).click();
       await expect(amount).not.toHaveAttribute('aria-invalid');

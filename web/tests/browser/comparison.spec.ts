@@ -95,7 +95,7 @@ for (const theme of ['light', 'dark']) {
       await expect(number).toHaveCSS('text-align', 'end');
       await expect(number).toHaveCSS(
         'color',
-        theme === 'dark' ? 'rgb(248, 250, 252)' : 'rgb(15, 23, 42)',
+        theme === 'dark' ? 'rgb(240, 239, 245)' : 'rgb(34, 34, 37)',
       );
       const empty = page.getByRole('table', {
         name: 'Empty comparison fixture',

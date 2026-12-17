@@ -1,3 +1,4 @@
+import { navigateTo } from './navigation';
 import { Buffer } from 'node:buffer';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
@@ -68,7 +69,7 @@ for (const theme of ['light', 'dark']) {
       await expect(loading).toHaveAttribute('aria-live', 'polite');
       await expect(loading).toHaveCSS(
         'color',
-        theme === 'dark' ? 'rgb(203, 213, 225)' : 'rgb(71, 85, 105)',
+        theme === 'dark' ? 'rgb(185, 186, 199)' : 'rgb(86, 84, 92)',
       );
       await expect(
         page.getByRole('heading', { level: 2, name: 'No matching results' }),
@@ -77,7 +78,7 @@ for (const theme of ['light', 'dark']) {
         page.getByRole('heading', { level: 2, name: 'Results unavailable' }),
       ).toHaveCSS(
         'color',
-        theme === 'dark' ? 'rgb(252, 165, 165)' : 'rgb(185, 28, 28)',
+        theme === 'dark' ? 'rgb(255, 156, 175)' : 'rgb(172, 38, 59)',
       );
       await expect(page.getByRole('alert')).toHaveCount(0);
       await expect(
@@ -132,10 +133,7 @@ for (const theme of ['light', 'dark']) {
       'Experiments',
       'Saved Experiments',
     ]) {
-      await page
-        .getByRole('navigation')
-        .getByRole('link', { name: label, exact: true })
-        .click();
+      await navigateTo(page, label);
       await expect(
         page.getByRole('heading', { level: 1, name: label }),
       ).toBeFocused();

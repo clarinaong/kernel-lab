@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import { Button, Input, Select } from '../components/controls';
+import { Input, Select } from '../components/controls';
 import { LearnLayout } from '../components/layouts';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { ValidationWorkerClient } from '../validation/client';
@@ -77,6 +77,7 @@ export function CpuScreen() {
       <LearnLayout
         configuration={
           <form
+            id="cpu-configuration"
             aria-label="CPU configuration"
             noValidate
             className="space-y-6"
@@ -86,11 +87,7 @@ export function CpuScreen() {
             }}
           >
             <h2 className="text-xl font-semibold">Configuration</h2>
-            <CpuExampleControls
-              loadedExampleId={state.loadedExampleId}
-              exampleModified={state.exampleModified}
-              loadExample={state.loadExample}
-            />
+
             {state.error && (
               <ErrorState
                 announce
@@ -104,9 +101,7 @@ export function CpuScreen() {
                 message={state.error.message}
               />
             )}
-            <Button type="submit" disabled={state.status === 'running'}>
-              Run simulation
-            </Button>
+
             <div className={runStatus ? undefined : 'sr-only'}>
               <LoadingState label={runStatus} />
             </div>
@@ -170,6 +165,11 @@ export function CpuScreen() {
               fields={fields}
               onChange={(processes) => update('processes', processes)}
             />
+            <CpuExampleControls
+              loadedExampleId={state.loadedExampleId}
+              exampleModified={state.exampleModified}
+              loadExample={state.loadExample}
+            />
           </form>
         }
         visualization={
@@ -187,6 +187,8 @@ export function CpuScreen() {
         }
         playback={
           <CpuEventControls
+            runForm="cpu-configuration"
+            runBusy={state.status === 'running'}
             run={state.completed}
             boundary={state.boundary}
             step={state.step}

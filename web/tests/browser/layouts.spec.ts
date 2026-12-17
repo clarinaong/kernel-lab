@@ -96,23 +96,23 @@ for (const layout of ['learn', 'experiment']) {
         const configBox = (await configuration.boundingBox())!;
         const mainBox = (await firstMain.boundingBox())!;
         if (viewport.stacked) {
-          expect(mainBox.y).toBeGreaterThan(configBox.y + configBox.height);
-          // Visualization has padding inside its scroll container.
-          expect(Math.abs(mainBox.x - configBox.x)).toBeLessThanOrEqual(
-            8 * viewport.zoom,
-          );
+          if (layout === 'learn')
+            expect(configBox.y).toBeGreaterThan(mainBox.y + mainBox.height);
+          else
+            expect(mainBox.y).toBeGreaterThan(configBox.y + configBox.height);
         } else {
-          expect(mainBox.x).toBeGreaterThan(configBox.x + configBox.width);
-          expect(Math.abs(mainBox.y - configBox.y)).toBeLessThanOrEqual(8);
+          if (layout === 'learn')
+            expect(configBox.x).toBeGreaterThan(mainBox.x);
+          else expect(mainBox.x).toBeGreaterThan(configBox.x + configBox.width);
         }
         const names =
           layout === 'learn'
             ? [
-                'Configuration',
-                'Visualization',
                 'Playback',
+                'Visualization',
                 'Explanation',
                 'Metrics',
+                'Configuration',
               ]
             : ['Configuration', 'Execution', 'Summary', 'Comparison'];
         const links = page.getByRole('link');
@@ -129,7 +129,7 @@ for (const layout of ['learn', 'experiment']) {
           await expect(link).toHaveCSS('outline-width', '2px');
           await expect(link).toHaveCSS(
             'outline-color',
-            theme === 'dark' ? 'rgb(96, 165, 250)' : 'rgb(29, 78, 216)',
+            theme === 'dark' ? 'rgb(193, 166, 250)' : 'rgb(89, 53, 172)',
           );
         }
         const wide =
@@ -158,7 +158,7 @@ for (const layout of ['learn', 'experiment']) {
             : viewport.stacked
               ? ['Execution', 'Summary']
               : [];
-        let previousY = -1;
+        let previousY = Number.NEGATIVE_INFINITY;
         for (const name of laterNames) {
           const box = (await page
             .getByRole('heading', { name, level: 2 })

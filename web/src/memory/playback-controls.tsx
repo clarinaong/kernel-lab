@@ -1,3 +1,4 @@
+import { Icon } from '../components/icon';
 import { Button, Select } from '../components/controls';
 import { hasReferenceTrace } from './inspection-state';
 import type { CompletedMemoryRun } from './store';
@@ -14,6 +15,8 @@ export function MemoryPlaybackControls({
   pause,
   reset,
   announcement,
+  runForm,
+  runBusy = false,
 }: {
   completed?: CompletedMemoryRun;
   selectedReference: number | null;
@@ -25,25 +28,38 @@ export function MemoryPlaybackControls({
   pause: () => void;
   reset: () => void;
   announcement: string;
+  runForm?: string;
+  runBusy?: boolean;
 }) {
   const available = hasReferenceTrace(run);
   const boundary = (selectedReference ?? -1) + 1;
   const count = available ? (run?.result.events?.length ?? 0) : 0;
   return (
-    <section aria-label="Reference navigation" className="space-y-3">
-      <p className="font-semibold">
+    <section
+      aria-label="Reference navigation"
+      className="playback-controls space-y-3"
+    >
+      <p className="playback-position font-semibold">
         {boundary === 0
           ? 'Initial state'
           : `Reference ${selectedReference} of ${count - 1}`}
       </p>
-      <div className="flex flex-wrap gap-3">
+      <div className="playback-actions flex flex-wrap gap-3">
+        {runForm && (
+          <Button type="submit" form={runForm} disabled={runBusy}>
+            <Icon name="play" size={14} />
+            Run simulation
+          </Button>
+        )}
         <Button
           disabled={!count || (!playing && boundary === count)}
           onClick={playing ? pause : play}
         >
+          <Icon name={playing ? 'pause' : 'play'} size={14} />
           {playing ? 'Pause' : 'Play'}
         </Button>
         <Button appearance="secondary" disabled={!count} onClick={reset}>
+          <Icon name="reset" size={14} />
           Reset
         </Button>
         <Button
@@ -61,7 +77,7 @@ export function MemoryPlaybackControls({
           Next reference
         </Button>
       </div>
-      <div className="max-w-xs">
+      <div className="playback-speed max-w-xs">
         <Select
           label="Playback speed"
           value={speed}

@@ -38,22 +38,22 @@ export function LearnLayout({
     hasVisualization || hasContent(explanation) || hasContent(metrics);
   if (!hasContent(configuration) && !hasMain) return null;
   return (
-    <div className="module-layout">
-      {hasContent(configuration) && (
-        <div className="module-sidebar">
-          <Region>{configuration}</Region>
-        </div>
-      )}
+    <div className="module-layout learn-layout">
       {hasMain && (
         <div className="module-content">
           {hasVisualization && (
             <div className="module-visualization">
-              <Region scroll>{visualization}</Region>
               <Region>{playback}</Region>
+              <Region scroll>{visualization}</Region>
             </div>
           )}
           <Region>{explanation}</Region>
           <Region>{metrics}</Region>
+        </div>
+      )}
+      {hasContent(configuration) && (
+        <div className="module-sidebar">
+          <Region>{configuration}</Region>
         </div>
       )}
     </div>
@@ -75,7 +75,7 @@ export function ExperimentLayout({
   const hasResults = hasContent(summary) || hasContent(comparisonResults);
   if (!hasSidebar && !hasResults) return null;
   return (
-    <div className="module-layout">
+    <div className="module-layout experiment-layout">
       {hasSidebar && (
         <div className="module-sidebar">
           <Region>{configuration}</Region>

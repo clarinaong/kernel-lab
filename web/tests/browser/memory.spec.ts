@@ -1,3 +1,4 @@
+import { navigateTo } from './navigation';
 import { engineReference } from './engine-reference';
 import { expect, test } from '@playwright/test';
 
@@ -259,11 +260,9 @@ test('memory and CPU drafts are independent and are not persisted across page vi
   await page.goto('./#/memory');
   await page.getByLabel('Number of page frames').fill('5');
   await page.getByLabel('Reference string').fill('0 1');
-  await page.getByRole('link', { name: 'CPU Scheduling', exact: true }).click();
+  await navigateTo(page, 'CPU Scheduling');
   await expect(page.getByLabel('Context-switch overhead')).toHaveValue('0');
-  await page
-    .getByRole('link', { name: 'Page Replacement', exact: true })
-    .click();
+  await navigateTo(page, 'Page Replacement');
   await expect(page.getByLabel('Number of page frames')).toHaveValue('3');
   await expect(page.getByLabel('Reference string')).toHaveValue(
     '1, 2, 3, 1, 4, 2, 5',

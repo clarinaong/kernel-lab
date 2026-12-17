@@ -40,7 +40,7 @@ test('direct routes, refresh, history, keyboard and responsive navigation', asyn
   await expect(
     page
       .getByRole('banner')
-      .getByRole('link', { name: 'KernelLab', exact: true }),
+      .getByRole('link', { name: 'kernellab::', exact: true }),
   ).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('combobox', { name: 'Theme' })).toBeFocused();
@@ -51,6 +51,9 @@ test('direct routes, refresh, history, keyboard and responsive navigation', asyn
     page.getByRole('heading', { name: 'CPU Scheduling' }),
   ).toBeFocused();
   await page.setViewportSize({ width: 375, height: 812 });
+  await page
+    .getByRole('button', { name: 'Open navigation', exact: true })
+    .click();
   await expect(page.getByRole('navigation')).toBeVisible();
   expect(
     await page.evaluate(
@@ -63,6 +66,8 @@ test('direct routes, refresh, history, keyboard and responsive navigation', asyn
     page.getByRole('heading', { name: 'Page not found' }),
   ).toBeVisible();
   await page.getByRole('link', { name: 'Return home' }).click();
-  await expect(page.getByRole('heading', { name: 'KernelLab' })).toBeFocused();
+  await expect(
+    page.getByRole('heading', { name: 'Operating systems lab' }),
+  ).toBeFocused();
   expect(workers).toEqual([]);
 });

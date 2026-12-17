@@ -6,13 +6,13 @@ afterEach(() => {
   window.history.replaceState(null, '', window.location.pathname);
 });
 
-test('renders the KernelLab heading inside the main landmark', () => {
+test('renders the overview heading inside the main landmark', () => {
   render(<App />);
 
   const main = screen.getByRole('main');
   const heading = within(main).getByRole('heading', {
     level: 1,
-    name: 'KernelLab',
+    name: 'Operating systems lab',
   });
 
   expect(heading).toBeInTheDocument();
@@ -22,12 +22,12 @@ test('destinations, active state, route focus, and unknown routes', async () => 
   render(<App />);
   const nav = screen.getByRole('navigation', { name: 'Primary' });
   for (const [path, label, title] of [
-    ['/', 'Home', 'KernelLab'],
+    ['/', 'Overview', 'Operating systems lab'],
     ['/cpu', 'CPU Scheduling', 'CPU Scheduling'],
     ['/memory', 'Page Replacement', 'Page Replacement'],
     ['/experiments', 'Experiments', 'Experiments'],
     ['/saved', 'Saved Experiments', 'Saved Experiments'],
-    ['/about', 'About', 'About KernelLab'],
+    ['/docs', 'Documentation', 'Documentation'],
   ]) {
     expect(within(nav).getByRole('link', { name: label })).toHaveAttribute(
       'href',

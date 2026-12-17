@@ -13,7 +13,7 @@ for (const scheme of ['light', 'dark'] as const) {
       const resolved = saved === 'light' || saved === 'dark' ? saved : scheme;
       await expect(page.locator('body')).toHaveCSS(
         'background-color',
-        resolved === 'dark' ? 'rgb(15, 23, 42)' : 'rgb(248, 250, 252)',
+        resolved === 'dark' ? 'rgb(22, 23, 27)' : 'rgb(249, 248, 245)',
       );
       await expect(page.locator('html')).toHaveCSS('color-scheme', resolved);
       await expect(page.getByRole('combobox', { name: 'Theme' })).toHaveValue(
@@ -43,7 +43,7 @@ test('applies the initial theme while application JavaScript is still blocked', 
     await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
     await expect(page.locator('body')).toHaveCSS(
       'background-color',
-      'rgb(15, 23, 42)',
+      'rgb(22, 23, 27)',
     );
     expect(await page.locator('#root').innerHTML()).toBe('');
   } finally {
@@ -74,7 +74,7 @@ test('selection persists through routing and reload; only System follows media c
       await expect(page.locator('html')).toHaveCSS('color-scheme', resolved);
       await expect(page.locator('body')).toHaveCSS(
         'background-color',
-        resolved === 'dark' ? 'rgb(15, 23, 42)' : 'rgb(248, 250, 252)',
+        resolved === 'dark' ? 'rgb(22, 23, 27)' : 'rgb(249, 248, 245)',
       );
     }
     await expect(
@@ -102,13 +102,13 @@ test('blocked storage still allows startup and session changes', async ({
   await expect(select).toHaveValue('system');
   await expect(page.locator('body')).toHaveCSS(
     'background-color',
-    'rgb(15, 23, 42)',
+    'rgb(22, 23, 27)',
   );
   await select.selectOption('light');
   await expect(select).toHaveValue('light');
   await expect(page.locator('body')).toHaveCSS(
     'background-color',
-    'rgb(248, 250, 252)',
+    'rgb(249, 248, 245)',
   );
   expect(errors).toEqual([]);
 });
@@ -130,11 +130,11 @@ for (const theme of ['light', 'dark']) {
       await expect(select).toHaveCSS('outline-width', '2px');
       await expect(select).toHaveCSS(
         'background-color',
-        theme === 'dark' ? 'rgb(30, 41, 59)' : 'rgb(255, 255, 255)',
+        theme === 'dark' ? 'rgb(30, 32, 37)' : 'rgb(255, 255, 255)',
       );
       await expect(select).toHaveCSS(
         'color',
-        theme === 'dark' ? 'rgb(248, 250, 252)' : 'rgb(15, 23, 42)',
+        theme === 'dark' ? 'rgb(240, 239, 245)' : 'rgb(34, 34, 37)',
       );
       await expect(
         page.getByText(
@@ -143,14 +143,19 @@ for (const theme of ['light', 'dark']) {
         ),
       ).toHaveCSS(
         'color',
-        theme === 'dark' ? 'rgb(203, 213, 225)' : 'rgb(71, 85, 105)',
+        theme === 'dark' ? 'rgb(185, 186, 199)' : 'rgb(86, 84, 92)',
       );
+      const toggle = page.getByRole('button', {
+        name: 'Open navigation',
+        exact: true,
+      });
+      if (await toggle.isVisible()) await toggle.click();
       const active = page.getByRole('link', {
         name: 'CPU Scheduling',
         exact: true,
       });
       await expect(active).toHaveAttribute('aria-current', 'page');
-      await expect(active).toHaveCSS('text-decoration-line', 'underline');
+      await expect(active).toHaveCSS('font-weight', '700');
       const results = await page.evaluate(() => {
         const css = getComputedStyle(document.documentElement);
         const luminance = (hex: string) => {

@@ -102,7 +102,7 @@ for (const theme of ['light', 'dark']) {
       await expect(value).toHaveCSS('font-variant-numeric', 'tabular-nums');
       await expect(value).toHaveCSS(
         'color',
-        theme === 'dark' ? 'rgb(248, 250, 252)' : 'rgb(15, 23, 42)',
+        theme === 'dark' ? 'rgb(240, 239, 245)' : 'rgb(34, 34, 37)',
       );
       const first = (await count.locator('..').boundingBox())!;
       const second = (await waiting.locator('..').boundingBox())!;

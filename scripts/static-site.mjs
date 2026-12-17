@@ -118,7 +118,7 @@ function inventory(directory, prefix = '') {
 const assets = inventory(output).sort();
 for (const file of assets) {
   assert(
-    /^(?:index\.html|theme\.js|\.vite\/manifest\.json|assets\/[^/]+\.(?:js|css|wasm))$/.test(
+    /^(?:index\.html|theme\.js|\.vite\/manifest\.json|font-licenses\/[^/]+\.txt|assets\/[^/]+\.(?:js|css|wasm|woff2))$/.test(
       file,
     ),
     `Unexpected production file: ${file}`,
@@ -152,6 +152,8 @@ const mime = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json',
   '.wasm': 'application/wasm',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
 };
 // An ordinary file server: one mount, directory index, no SPA fallback or APIs.
 const server = createServer((request, response) => {

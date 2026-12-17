@@ -6,11 +6,11 @@ const layouts = [
   {
     Component: LearnLayout,
     regions: [
-      'configuration',
-      'visualization',
       'playback',
+      'visualization',
       'explanation',
       'metrics',
+      'configuration',
     ],
   },
   {

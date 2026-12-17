@@ -1,3 +1,4 @@
+import { navigateTo } from './navigation';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
@@ -124,9 +125,7 @@ for (const [module, sweep, generated, theme, width] of [
         stored[0].comparison.snapshot.provenance?.workload.generatorVersion,
       ).toBeTruthy();
     await page.reload();
-    await page
-      .getByRole('link', { name: 'Saved Experiments', exact: true })
-      .click();
+    await navigateTo(page, 'Saved Experiments');
     await expect(
       page.getByRole('heading', { name: 'Local study' }),
     ).toBeVisible();
@@ -173,9 +172,7 @@ for (const [module, sweep, generated, theme, width] of [
       page.getByRole('button', { name: 'Save experiment', exact: true }),
     ).toBeVisible();
     expect(await table.innerText()).toBe(original);
-    await page
-      .getByRole('link', { name: 'Saved Experiments', exact: true })
-      .click();
+    await navigateTo(page, 'Saved Experiments');
     await page.getByRole('button', { name: 'Delete Local study' }).click();
     expect(await records(page)).toHaveLength(1);
     await page.getByRole('button', { name: 'Keep record' }).click();
@@ -211,9 +208,7 @@ test('cancelled saved sweep stays incomplete after reload and opening', async ({
   const original = (await records(page))[0];
   expect(original.comparison.status).toBe('cancelled');
   await page.reload();
-  await page
-    .getByRole('link', { name: 'Saved Experiments', exact: true })
-    .click();
+  await navigateTo(page, 'Saved Experiments');
   await expect(page.getByText('Incomplete — cancelled')).toBeVisible();
   await page.getByRole('button', { name: 'Open Cancelled study' }).click();
   await expect(
@@ -281,9 +276,7 @@ test('transaction abort after add success, quota failure, retry, corrupt records
     });
     db.close();
   });
-  await page
-    .getByRole('link', { name: 'Saved Experiments', exact: true })
-    .click();
+  await navigateTo(page, 'Saved Experiments');
   await expect(
     page.getByRole('heading', { name: 'Robust study' }),
   ).toBeVisible();
@@ -360,9 +353,7 @@ test('quantum-only records preserve empty unrelated selections, long names fit n
   await save(page, name);
   const saved = (await records(page))[0];
   expect(saved.configuration.selected).toEqual([]);
-  await page
-    .getByRole('link', { name: 'Saved Experiments', exact: true })
-    .click();
+  await navigateTo(page, 'Saved Experiments');
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
   expect(
     await page.evaluate(
@@ -388,9 +379,7 @@ test('quantum-only records preserve empty unrelated selections, long names fit n
       exact: true,
     }),
   ).not.toBeVisible();
-  await page
-    .getByRole('link', { name: 'Saved Experiments', exact: true })
-    .click();
+  await navigateTo(page, 'Saved Experiments');
   await page
     .getByRole('button', { name: `Delete ${name}`, exact: true })
     .click();
@@ -398,7 +387,7 @@ test('quantum-only records preserve empty unrelated selections, long names fit n
   await expect(
     page.getByText('No saved experiments yet.', { exact: false }),
   ).toBeVisible();
-  await page.getByRole('link', { name: 'Experiments', exact: true }).click();
+  await navigateTo(page, 'Experiments');
   await expect(
     page.getByText('Saved results:', { exact: false }),
   ).not.toBeVisible();

@@ -104,7 +104,7 @@ test('direct hash links, refresh, history and unknown routes need no rewrites', 
   await page.reload();
   await page.getByRole('link', { name: 'Return home', exact: true }).click();
   await expect(
-    page.getByRole('heading', { name: 'KernelLab', exact: true }),
+    page.getByRole('heading', { name: 'Operating systems lab', exact: true }),
   ).toBeVisible();
   for (const path of [
     'cpu',

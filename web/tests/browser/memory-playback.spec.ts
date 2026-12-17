@@ -1,3 +1,4 @@
+import { navigateTo } from './navigation';
 import { expect, test } from '@playwright/test';
 
 for (const theme of ['light', 'dark']) {
@@ -90,12 +91,8 @@ for (const theme of ['light', 'dark']) {
         await expect(frames.getByText('Empty', { exact: true })).toHaveCount(3);
         await expect(page.getByLabel('Playback speed')).toHaveValue('0.5');
         await button('Play').click();
-        await page
-          .getByRole('link', { name: 'CPU Scheduling', exact: true })
-          .click();
-        await page
-          .getByRole('link', { name: 'Page Replacement', exact: true })
-          .click();
+        await navigateTo(page, 'CPU Scheduling');
+        await navigateTo(page, 'Page Replacement');
         await expect(button('Play')).toBeDisabled();
       });
     }

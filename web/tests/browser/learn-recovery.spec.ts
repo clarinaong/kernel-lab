@@ -1,3 +1,4 @@
+import { navigateTo } from './navigation';
 import { expect, test } from '@playwright/test';
 
 type Held = {
@@ -73,13 +74,11 @@ for (const module of ['cpu', 'memory'] as const) {
             .fill('2');
         else await page.getByLabel('Reference string').fill('0, 0');
       } else {
-        await page.getByRole('link', { name: 'Home', exact: true }).click();
-        await page
-          .getByRole('link', {
-            name: module === 'cpu' ? 'CPU Scheduling' : 'Page Replacement',
-            exact: true,
-          })
-          .click();
+        await navigateTo(page, 'Overview');
+        await navigateTo(
+          page,
+          module === 'cpu' ? 'CPU Scheduling' : 'Page Replacement',
+        );
       }
       await page.evaluate(() =>
         (window as unknown as { held: Held }).held.release(),

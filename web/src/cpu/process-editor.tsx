@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef } from 'react';
+import { Icon } from '../components/icon';
 import { Button, Input } from '../components/controls';
 import type { ProcessDraft, FieldErrors } from './draft';
 
@@ -41,7 +42,7 @@ export function ProcessEditor({
   return (
     <fieldset
       ref={editor}
-      className="min-w-0 space-y-4"
+      className="process-editor min-w-0 space-y-4"
       aria-describedby={
         fields['/processes'] ? `${id}-process-errors` : undefined
       }
@@ -59,7 +60,7 @@ export function ProcessEditor({
         <fieldset
           key={row.key}
           data-process-key={row.key}
-          className="min-w-0 space-y-3 border-t border-border pt-4"
+          className="process-row min-w-0 border-t border-border"
         >
           <legend className="px-1 text-label font-semibold">
             Process {index + 1}
@@ -70,7 +71,7 @@ export function ProcessEditor({
             error={fields[`/processes/${index}/id`]}
             onChange={(event) => process(row.key, 'id', event.target.value)}
           />
-          <div className="grid grid-cols-2 gap-3">
+          <>
             <Input
               label="Arrival time"
               inputMode="numeric"
@@ -89,9 +90,10 @@ export function ProcessEditor({
                 process(row.key, 'cpuBurst', event.target.value)
               }
             />
-          </div>
+          </>
           <Button
             appearance="secondary"
+            className="process-remove"
             aria-label={`Remove process ${index + 1}`}
             onClick={() => {
               focusRow.current =
@@ -99,7 +101,7 @@ export function ProcessEditor({
               onChange(processes.filter((item) => item.key !== row.key));
             }}
           >
-            Remove process
+            <Icon name="close" size={14} />
           </Button>
         </fieldset>
       ))}
@@ -120,6 +122,7 @@ export function ProcessEditor({
           ]);
         }}
       >
+        <Icon name="plus" size={14} />
         Add process
       </Button>
     </fieldset>

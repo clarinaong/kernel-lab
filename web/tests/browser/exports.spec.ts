@@ -1,3 +1,4 @@
+import { navigateTo } from './navigation';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import type { Page, TestInfo } from '@playwright/test';
@@ -147,9 +148,7 @@ for (const [module, sweep, theme, width] of [
       page.getByText('Saved “Seeded study” locally.', { exact: false }),
     ).toBeVisible();
     await page.reload();
-    await page
-      .getByRole('link', { name: 'Saved Experiments', exact: true })
-      .click();
+    await navigateTo(page, 'Saved Experiments');
     await page
       .getByRole('button', { name: 'Open Seeded study', exact: true })
       .click();
