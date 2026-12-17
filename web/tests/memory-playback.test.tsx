@@ -1,6 +1,6 @@
 import { reveal } from './reveal-details';
 import { StrictMode } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { MemoryScreen } from '../src/memory/screen';
 import { createMemoryStore } from '../src/memory/store';
@@ -13,27 +13,39 @@ vi.mock('../src/validation/client', () => ({
     dispose = worker.dispose;
   },
 }));
-function result(length = 7): MemoryExecutionResult {
+function result(length = 7, frameCount = 3): MemoryExecutionResult {
   return {
     events: Array.from({ length }, (_, referenceIndex) => ({
       referenceIndex,
       page: referenceIndex,
-      frameIndex: referenceIndex % 3,
+      frameIndex: referenceIndex % frameCount,
       outcome: 'fault',
-      evictedPage: referenceIndex < 3 ? null : referenceIndex - 3,
+      evictedPage:
+        referenceIndex < frameCount ? null : referenceIndex - frameCount,
       clock: {
-        handBefore: referenceIndex % 3,
-        handAfter: (referenceIndex + 1) % 3,
+        handBefore: referenceIndex % frameCount,
+        handAfter: (referenceIndex + 1) % frameCount,
         referenceBit: true,
-        clearedFrames: referenceIndex === 3 ? [0, 1, 2] : [],
+        clearedFrames:
+          referenceIndex === frameCount
+            ? Array.from({ length: frameCount }, (_, i) => i)
+            : [],
       },
     })),
-    finalFrames: [{ frameIndex: 0, page: 6 }],
+    finalFrames: Array.from(
+      { length: Math.min(length, frameCount) },
+      (_, frameIndex) => ({
+        frameIndex,
+        page:
+          frameIndex +
+          Math.floor((length - 1 - frameIndex) / frameCount) * frameCount,
+      }),
+    ),
     metrics: {
       processedReferences: length,
       hits: 0,
       faults: length,
-      evictions: Math.max(0, length - 3),
+      evictions: Math.max(0, length - frameCount),
       hitRate: 0,
       faultRate: length ? 1 : 0,
     },
@@ -238,28 +250,103 @@ test('old request completion cannot replace a new run after abandonment', async 
   expect(store.getState().selectedReference).toBeNull();
   expect(vi.getTimerCount()).toBe(0);
 });
-test('reference window follows playback without focus movement, frame pagination stays explicit', async () => {
-  worker.execute.mockResolvedValue({ status: 'completed', result: result(14) });
+async function configureWorkload(length: number, frameCount = length) {
+  worker.execute.mockResolvedValue({
+    status: 'completed',
+    result: result(length, frameCount),
+  });
   render(<MemoryScreen />);
   fireEvent.change(screen.getByLabelText('Reference string'), {
-    target: { value: Array.from({ length: 14 }, (_, i) => i).join(' ') },
+    target: { value: Array.from({ length }, (_, i) => i).join(' ') },
   });
   fireEvent.change(screen.getByLabelText('Number of page frames'), {
-    target: { value: '14' },
+    target: { value: String(frameCount) },
   });
   await run();
+}
+
+test.each([14, 100])(
+  'compact layout displays all %s frames and references without pagination',
+  async (length) => {
+    await configureWorkload(length);
+    expect(
+      within(
+        screen.getByRole('list', { name: 'Reference strip' }),
+      ).getAllByRole('button'),
+    ).toHaveLength(length);
+    expect(
+      within(
+        screen.getByRole('list', { name: 'Inspected frames' }),
+      ).getAllByRole('listitem'),
+    ).toHaveLength(length);
+    expect(
+      button(`Reference ${length - 1}, page ${length - 1}: Fault`),
+    ).toBeVisible();
+    expect(
+      screen.getByText(`Frame ${length - 1}`, { exact: true }),
+    ).toBeVisible();
+    for (const subject of ['frame', 'reference']) {
+      expect(
+        screen.queryByRole('button', { name: `Next ${subject} page` }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: `Previous ${subject} page` }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByLabelText(
+          `${subject === 'frame' ? 'Frame' : 'Reference'} page`,
+          { exact: true },
+        ),
+      ).not.toBeInTheDocument();
+    }
+  },
+);
+
+test('reference window follows playback without focus movement, frame pagination stays explicit', async () => {
+  await configureWorkload(101);
+  expect(
+    within(screen.getByRole('list', { name: 'Reference strip' })).getAllByRole(
+      'button',
+    ),
+  ).toHaveLength(12);
+  expect(
+    within(screen.getByRole('list', { name: 'Inspected frames' })).getAllByRole(
+      'listitem',
+    ),
+  ).toHaveLength(12);
+  fireEvent.click(button('Next frame page'));
   fireEvent.click(button('Next frame page'));
   button('Play').focus();
   fireEvent.click(button('Play'));
-  advance(19500);
+  advance(18000);
+  expect(button('Reference 11, page 11: Fault')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(screen.getByLabelText('Reference page', { exact: true })).toHaveValue(
+    '1',
+  );
+  advance(1500);
   expect(button('Pause')).toHaveFocus();
   expect(button('Reference 12, page 12: Fault')).toHaveAttribute(
     'aria-pressed',
     'true',
   );
-  expect(screen.getByLabelText('Frame page', { exact: true })).toHaveValue('2');
+  expect(
+    screen.queryByRole('button', { name: 'Reference 11, page 11: Fault' }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Reference page', { exact: true })).toHaveValue(
+    '2',
+  );
+  expect(screen.getByLabelText('Frame page', { exact: true })).toHaveValue('3');
+  expect(screen.getByText('Frame 24', { exact: true })).toBeVisible();
+  expect(button('Show accessed frame')).toBeVisible();
   fireEvent.click(button('Reset'));
   expect(button('Reference 0, page 0: Fault')).toBeVisible();
+  expect(screen.getByLabelText('Reference page', { exact: true })).toHaveValue(
+    '1',
+  );
+  expect(screen.getByLabelText('Frame page', { exact: true })).toHaveValue('3');
 });
 test('Clock scanning, bits and hand apply and reverse as one complete reference', async () => {
   await ready();
