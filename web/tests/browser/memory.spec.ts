@@ -383,7 +383,7 @@ for (const theme of ['light', 'dark']) {
         .fill(Array.from({ length: 13 }, (_, i) => i).join(' '));
       await run.click();
       await revealLabDetails(page, true);
-      await page.getByRole('button', { name: 'Next reference page' }).click();
+
       await page
         .getByRole('button', {
           name: 'Reference 12, page 12: Fault',
@@ -393,20 +393,10 @@ for (const theme of ['light', 'dark']) {
       await expect(
         inspection.getByText('Current hand: frame 13.'),
       ).toBeVisible();
-      await page
-        .getByRole('button', { name: 'Show hand', exact: true })
-        .click();
-      await expect(frames.getByRole('listitem')).toHaveText([
-        'Frame 12Page 12Reference bit: 1Accessed frame · Fault',
-        'Frame 13EmptyCurrent hand',
-      ]);
-      const previous = page.getByRole('button', {
-        name: 'Previous frame page',
-        exact: true,
-      });
-      await previous.focus();
-      await page.keyboard.press('Enter');
-      await expect(previous).toBeFocused();
+      await expect(frames.getByRole('listitem')).toHaveCount(14);
+      await expect(
+        frames.getByText('Current hand', { exact: true }),
+      ).toBeVisible();
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
@@ -430,10 +420,6 @@ test('Clock full scan wraps in recorded order across scan pages in the real trac
   await page.getByLabel('Reference string').fill(references.join(' '));
   await page.getByRole('button', { name: 'Run simulation' }).click();
   await revealLabDetails(page, true);
-  await page.getByLabel('Reference page', { exact: true }).fill('5');
-  await page
-    .getByRole('button', { name: 'Go to reference page', exact: true })
-    .click();
   await page
     .getByRole('button', { name: 'Reference 50, page 37: Fault', exact: true })
     .click();
@@ -496,12 +482,6 @@ for (const type of ['fifo', 'lru', 'optimal', 'clock'] as const) {
       .getByRole('region', { name: 'Completed-run results' })
       .textContent();
     for (const index of [24, 0, 12, 4, 23, 11, 24]) {
-      await inspection
-        .getByLabel('Reference page', { exact: true })
-        .fill(String(Math.floor(index / 12) + 1));
-      await inspection
-        .getByRole('button', { name: 'Go to reference page' })
-        .click();
       const event = events[index];
       await inspection
         .getByRole('button', {

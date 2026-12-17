@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Disclosure } from '../components/disclosure';
 import { Button, Input } from '../components/controls';
 import { EmptyState } from '../components/states';
 import { MetricDisplay, MetricGroup } from '../components/metrics';
@@ -182,9 +183,11 @@ function Inspection({
     navigation.run === run
       ? navigation
       : { run, references: 0, frames: 0, selected };
+  const referenceWindowSize =
+    events.length <= 100 ? Math.max(1, events.length) : REFERENCE_PAGE_SIZE;
   if (pages.selected !== selected) {
     const references =
-      selected === null ? 0 : Math.floor(selected / REFERENCE_PAGE_SIZE);
+      selected === null ? 0 : Math.floor(selected / referenceWindowSize);
     pages = { ...pages, references, selected };
     setNavigation(pages);
   }
@@ -195,12 +198,16 @@ function Inspection({
   const referenceRange = visibleRange(
     events.length,
     pages.references,
-    REFERENCE_PAGE_SIZE,
+    referenceWindowSize,
   );
+  const frameWindowSize =
+    run.configuration.frameCount <= 100
+      ? run.configuration.frameCount
+      : FRAME_PAGE_SIZE;
   const frameRange = visibleRange(
     run.configuration.frameCount,
     pages.frames,
-    FRAME_PAGE_SIZE,
+    frameWindowSize,
   );
   const event = selected === null ? undefined : events[selected];
   const hand = projection.clock?.hand;
@@ -209,20 +216,17 @@ function Inspection({
     event.frameIndex >= frameRange.start &&
     event.frameIndex < frameRange.end;
   return (
-    <section aria-label="Frame inspection" className="space-y-6">
+    <section
+      aria-label="Frame inspection"
+      className="memory-inspection space-y-3"
+    >
       <div className="space-y-2">
         <h2 className="text-xl font-semibold">Frame inspection</h2>
         <p className="text-label text-secondary">
-          Reference indices show access order, not elapsed CPU time. Select a
-          reference to inspect the state immediately after it.
+          Select a reference to see what happened. Indices show access order,
+          not elapsed CPU time.
         </p>
       </div>
-      {isClock && (
-        <p className="text-label text-secondary">
-          Clock gives referenced pages a second chance by clearing their
-          reference bits during a scan.
-        </p>
-      )}
       <Button
         appearance="secondary"
         aria-label="Inspect initial state"
@@ -238,7 +242,7 @@ function Inspection({
           run={run}
           total={events.length}
           page={pages.references}
-          size={REFERENCE_PAGE_SIZE}
+          size={referenceWindowSize}
           onPage={(references) => setNavigation({ ...pages, references })}
         />
         {events.length === 0 ? (
@@ -256,13 +260,16 @@ function Inspection({
                         : 'secondary'
                     }
                     className={`memory-reference memory-reference-${reference.outcome}`}
+                    aria-label={`Reference ${count(reference.referenceIndex)}, page ${count(reference.page)}: ${reference.outcome === 'hit' ? 'Hit' : 'Fault'}`}
                     aria-pressed={selected === reference.referenceIndex}
                     onClick={() => onSelect(reference.referenceIndex)}
                   >
-                    <span className="block numeric-data">
-                      Reference {count(reference.referenceIndex)}, page{' '}
-                      {count(reference.page)}:
-                    </span>{' '}
+                    <span className="memory-reference-index">
+                      #{count(reference.referenceIndex)}
+                    </span>
+                    <span className="memory-reference-page numeric-data">
+                      {count(reference.page)}
+                    </span>
                     <span className="block text-label">
                       {reference.outcome === 'hit' ? 'Hit' : 'Fault'}
                     </span>
@@ -272,7 +279,7 @@ function Inspection({
           </ol>
         )}
       </div>
-      <div aria-label="Inspected reference" className="space-y-2">
+      <div aria-label="Inspected reference" className="memory-step space-y-2">
         <h3 className="font-semibold">
           {event
             ? `Reference ${count(event.referenceIndex)} · Page ${count(event.page)}`
@@ -285,10 +292,15 @@ function Inspection({
               {event.outcome === 'hit' ? 'Accessed' : 'Updated'} frame{' '}
               {count(event.frameIndex)}.
             </p>
-            <p>
-              {event.evictedPage === null
-                ? 'No page was evicted.'
-                : `Evicted page: ${count(event.evictedPage)}.`}
+            <p className="text-secondary">
+              {event.outcome === 'hit'
+                ? `Page ${count(event.page)} was already in memory. `
+                : `Page ${count(event.page)} was missing and was loaded into frame ${count(event.frameIndex)}. `}
+              <span>
+                {event.evictedPage === null
+                  ? 'No page was evicted.'
+                  : `Evicted page: ${count(event.evictedPage)}.`}
+              </span>
             </p>
             {!accessedVisible && (
               <Button
@@ -296,7 +308,7 @@ function Inspection({
                 onClick={() =>
                   setNavigation({
                     ...pages,
-                    frames: Math.floor(event.frameIndex / FRAME_PAGE_SIZE),
+                    frames: Math.floor(event.frameIndex / frameWindowSize),
                   })
                 }
               >
@@ -307,29 +319,6 @@ function Inspection({
         ) : (
           <p>Initial state: no references have been processed.</p>
         )}
-      </div>
-      {event?.clock && isClock && (
-        <ClockScan key={event.referenceIndex} run={run} event={event} />
-      )}
-      <div className="space-y-3">
-        <h3 className="font-semibold">Counts at inspected position</h3>
-        <MetricGroup>
-          <MetricDisplay
-            label="Cumulative hits"
-            value={projection.hits}
-            format="count"
-          />
-          <MetricDisplay
-            label="Cumulative faults"
-            value={projection.faults}
-            format="count"
-          />
-          <MetricDisplay
-            label="Cumulative evictions"
-            value={projection.evictions}
-            format="count"
-          />
-        </MetricGroup>
       </div>
       <div className="space-y-3">
         <h3 className="font-semibold">Inspected frames</h3>
@@ -342,7 +331,7 @@ function Inspection({
                 onClick={() =>
                   setNavigation({
                     ...pages,
-                    frames: Math.floor(hand / FRAME_PAGE_SIZE),
+                    frames: Math.floor(hand / frameWindowSize),
                   })
                 }
               >
@@ -356,7 +345,7 @@ function Inspection({
           run={run}
           total={run.configuration.frameCount}
           page={pages.frames}
-          size={FRAME_PAGE_SIZE}
+          size={frameWindowSize}
           onPage={(frames) => setNavigation({ ...pages, frames })}
         />
         <ol aria-label="Inspected frames" className="memory-frames">
@@ -398,6 +387,38 @@ function Inspection({
           )}
         </ol>
       </div>
+      {isClock && (
+        <Disclosure title="Clock scan details">
+          <p className="text-label text-secondary">
+            Clock gives referenced pages a second chance by clearing their
+            reference bits during a scan.
+          </p>
+          {event?.clock ? (
+            <ClockScan key={event.referenceIndex} run={run} event={event} />
+          ) : (
+            <p>Select a reference to inspect its Clock scan.</p>
+          )}
+        </Disclosure>
+      )}
+      <Disclosure title="Counts at inspected position">
+        <MetricGroup>
+          <MetricDisplay
+            label="Cumulative hits"
+            value={projection.hits}
+            format="count"
+          />
+          <MetricDisplay
+            label="Cumulative faults"
+            value={projection.faults}
+            format="count"
+          />
+          <MetricDisplay
+            label="Cumulative evictions"
+            value={projection.evictions}
+            format="count"
+          />
+        </MetricGroup>
+      </Disclosure>
     </section>
   );
 }

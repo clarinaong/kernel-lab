@@ -52,28 +52,28 @@ export function MemoryScreen() {
         ? 'Simulation complete. Results are available below.'
         : '';
   return (
-    <div className="mt-6 space-y-6">
-      <MemoryExampleControls
-        loadedExampleId={state.loadedExampleId}
-        exampleModified={state.exampleModified}
-        loadExample={(id) => {
-          state.loadExample(id);
-          algorithm.current?.focus();
-        }}
-      />
+    <div className="memory-learning mt-6 space-y-3">
       <LearnLayout
         configuration={
           <form
             id="memory-configuration"
             aria-label="Page replacement configuration"
             noValidate
-            className="space-y-6"
+            className="space-y-3"
             onSubmit={(event) => {
               event.preventDefault();
               void store.getState().run(execute);
             }}
           >
             <h2 className="text-xl font-semibold">Simulation inputs</h2>
+            <MemoryExampleControls
+              loadedExampleId={state.loadedExampleId}
+              exampleModified={state.exampleModified}
+              loadExample={(id) => {
+                state.loadExample(id);
+                algorithm.current?.focus();
+              }}
+            />
             <p className="text-label text-secondary">
               Run simulation uses these inputs. Edit them directly, or fill them
               from an optional example.
@@ -123,7 +123,7 @@ export function MemoryScreen() {
             />
             <Textarea
               label="Reference string"
-              rows={5}
+              rows={3}
               helpText="Separate nonnegative integer pages with commas or whitespace. Page 0 is valid. Leave blank for an empty workload."
               value={state.draft.references}
               error={state.fields['/references']}

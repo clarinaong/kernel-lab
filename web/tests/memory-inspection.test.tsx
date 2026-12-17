@@ -80,6 +80,7 @@ function Harness({ run }: { run: CompletedMemoryRun }) {
 }
 function click(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
+  for (const detail of document.querySelectorAll('details')) detail.open = true;
 }
 function frames() {
   return screen.getByRole('list', { name: 'Inspected frames' });
@@ -240,49 +241,15 @@ function longRun(): CompletedMemoryRun {
   );
   return run;
 }
-test('reference and frame windows have bounded controls, boundary states, direct jumps and accessible selected state', () => {
+test('ordinary reference strings remain visible together and selectable', () => {
   render(<Harness run={longRun()} />);
-  const strip = () => screen.getByRole('list', { name: 'Reference strip' });
-  expect(within(strip()).getAllByRole('button')).toHaveLength(12);
-  expect(
-    screen.getByRole('button', { name: 'Previous reference page' }),
-  ).toBeDisabled();
-  click('Next reference page');
-  expect(
-    screen.getByText('References 12–23 of 25 (zero-based indices)'),
-  ).toBeVisible();
-  click('Next reference page');
-  expect(within(strip()).getAllByRole('button')).toHaveLength(1);
-  expect(
-    screen.getByRole('button', { name: 'Next reference page' }),
-  ).toBeDisabled();
+  const strip = screen.getByRole('list', { name: 'Reference strip' });
+  expect(within(strip).getAllByRole('button')).toHaveLength(25);
+  expect(screen.queryByLabelText('Reference page')).not.toBeInTheDocument();
   click('Reference 24, page 24: Fault');
   expect(screen.getByText('Fault · Updated frame 24.')).toBeVisible();
-  click('Show accessed frame');
-  expect(within(frames()).getAllByRole('listitem')).toHaveLength(1);
-  expect(within(frames()).getByText('Page 24')).toBeVisible();
-  expect(
-    screen.getByRole('button', { name: 'Next frame page' }),
-  ).toBeDisabled();
-  fireEvent.change(screen.getByLabelText('Reference page'), {
-    target: { value: '0' },
-  });
-  click('Go to reference page');
-  expect(screen.getByLabelText('Reference page')).toHaveAttribute(
-    'aria-invalid',
-    'true',
-  );
-  fireEvent.change(screen.getByLabelText('Reference page'), {
-    target: { value: '1' },
-  });
-  click('Go to reference page');
-  expect(within(strip()).getAllByRole('button')).toHaveLength(12);
-  expect(screen.getByText('Reference 24 · Page 24')).toBeVisible();
-  click('Next reference page');
-  click('Next reference page');
-  expect(
-    screen.getByRole('button', { name: 'Reference 24, page 24: Fault' }),
-  ).toHaveAttribute('aria-pressed', 'true');
+  click('Reference 0, page 0: Fault');
+  expect(screen.getByText('Fault · Updated frame 0.')).toBeVisible();
 });
 
 test('safe-maximum frame count only generates the visible range, including the final partial page', () => {
@@ -309,9 +276,16 @@ test('safe-maximum frame count only generates the visible range, including the f
 
 test('a new run resets windows and page-entry errors without preserving a stale draft', () => {
   const view = render(
-    <MemoryInspection run={longRun()} selected={null} onSelect={() => {}} />,
+    <MemoryInspection
+      run={{
+        ...longRun(),
+        configuration: { ...longRun().configuration, frameCount: 101 },
+      }}
+      selected={null}
+      onSelect={() => {}}
+    />,
   );
-  click('Next reference page');
+
   fireEvent.change(screen.getByLabelText('Frame page'), {
     target: { value: 'bad' },
   });
@@ -321,14 +295,21 @@ test('a new run resets windows and page-entry errors without preserving a stale 
     'true',
   );
   view.rerender(
-    <MemoryInspection run={longRun()} selected={null} onSelect={() => {}} />,
+    <MemoryInspection
+      run={{
+        ...longRun(),
+        configuration: { ...longRun().configuration, frameCount: 101 },
+      }}
+      selected={null}
+      onSelect={() => {}}
+    />,
   );
   expect(screen.getByLabelText('Frame page')).toHaveValue('1');
   expect(screen.getByLabelText('Frame page')).not.toHaveAttribute(
     'aria-invalid',
     'true',
   );
-  expect(screen.getByLabelText('Reference page')).toHaveValue('1');
+  expect(screen.queryByLabelText('Reference page')).not.toBeInTheDocument();
 });
 
 function clockFixture(): CompletedMemoryRun {
@@ -587,4 +568,25 @@ test('long Clock scans retain recorded wraparound order with bounded pages', () 
   expect(within(sequence()).getAllByRole('listitem')).toHaveLength(1);
   expect(screen.getByRole('button', { name: 'Next scan page' })).toBeDisabled();
   expect(run).toEqual(original);
+});
+
+test('very large reference traces retain bounded navigation', () => {
+  const run = longRun();
+  run.configuration.references = Array(101).fill(0);
+  run.result.metrics.processedReferences = 101;
+  run.result.events = Array.from({ length: 101 }, (_, referenceIndex) => ({
+    ...run.result.events![0],
+    referenceIndex,
+  }));
+  render(<Harness run={run} />);
+  const strip = screen.getByRole('list', { name: 'Reference strip' });
+  expect(within(strip).getAllByRole('button')).toHaveLength(12);
+  fireEvent.change(screen.getByLabelText('Reference page'), {
+    target: { value: '9' },
+  });
+  click('Go to reference page');
+  expect(within(strip).getAllByRole('button')).toHaveLength(5);
+  expect(
+    screen.getByRole('button', { name: 'Next reference page' }),
+  ).toBeDisabled();
 });

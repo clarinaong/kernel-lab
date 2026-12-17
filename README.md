@@ -28,7 +28,11 @@ run, regardless of the inspected position. **Process state details** reveals the
 CPU state table. At 1× speed, CPU playback advances one simulated tick per second, applying all
 recorded events reached by that time. Next event still inspects individual
 decisions, including those at the same tick. Memory playback advances one
-reference every 1.5 seconds.
+reference every 1.5 seconds. In memory inspection, compact reference tiles select
+the recorded decision and highlight its accessed frame. Open **Counts at inspected
+position** for cumulative counts through that reference, or **Clock scan details**
+for recorded second chances. These differ from the completed-run totals. Up to 100 references and up to 100 frames appear together in a
+wrapping grid. Larger frame counts use bounded groups to keep the interface responsive.
 
 ![CPU Learn Mode showing the FCFS timeline, event selection, ready queue, and process states](docs/images/cpu-learn-inspection.png)
 
