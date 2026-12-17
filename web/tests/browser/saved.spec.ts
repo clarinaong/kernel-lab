@@ -1,3 +1,4 @@
+import { revealLabDetails } from './disclosures';
 import { navigateTo } from './navigation';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -87,9 +88,13 @@ for (const [module, sweep, generated, theme, width] of [
     await page.goto('./#/experiments');
     await page.getByLabel('Theme', { exact: true }).selectOption(theme);
     await page.getByLabel('Experiment module').selectOption(module);
-    if (sweep) await page.getByLabel('Experiment type').selectOption('sweep');
+    if (sweep) {
+      await revealLabDetails(page);
+      await page.getByLabel('Experiment type').selectOption('sweep');
+    }
     if (generated) {
       await page.getByLabel('Workload source').selectOption('generated');
+      await revealLabDetails(page);
       await page
         .getByLabel(module === 'cpu' ? 'Process count' : 'Reference count', {
           exact: true,
@@ -191,8 +196,10 @@ test('cancelled saved sweep stays incomplete after reload and opening', async ({
 }) => {
   await page.goto('./#/experiments');
   await page.getByLabel('Experiment module').selectOption('memory');
+  await revealLabDetails(page);
   await page.getByLabel('Experiment type').selectOption('sweep');
   await page.getByLabel('Workload source').selectOption('generated');
+  await revealLabDetails(page);
   await page.getByLabel('Reference count', { exact: true }).fill('40000');
   await page.getByRole('button', { name: 'Generate workload' }).click();
   await expect(page.getByRole('button', { name: 'Run sweep' })).toBeEnabled();
@@ -344,6 +351,7 @@ test('quantum-only records preserve empty unrelated selections, long names fit n
   await page.goto('./#/experiments');
   await page.getByLabel('FCFS', { exact: true }).uncheck();
   await page.getByLabel('SJF', { exact: true }).uncheck();
+  await revealLabDetails(page);
   await page.getByLabel('Experiment type').selectOption('sweep');
   await page.getByLabel('Sweep parameter').selectOption('quantum');
   await page.getByLabel('Sweep start').fill('1');

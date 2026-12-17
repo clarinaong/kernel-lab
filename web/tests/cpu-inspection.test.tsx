@@ -153,6 +153,7 @@ test('distinguishes missing history, malformed history, summary results, and emp
     },
   };
   rerender(<CpuInspectionPanel run={empty} />);
+  fireEvent.click(screen.getByText('Process state details'));
   expect(screen.getByText('The workload contains no processes.')).toBeVisible();
   expect(
     within(screen.getByLabelText('Inspect trace boundary')).getAllByRole(

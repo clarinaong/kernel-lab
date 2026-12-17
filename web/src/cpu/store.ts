@@ -1,5 +1,5 @@
 import { createStore } from 'zustand/vanilla';
-import type { PlaybackSpeed } from '../playback/speed';
+import { cpuPlaybackIntervals, type PlaybackSpeed } from '../playback/speed';
 import { createPlaybackTimer } from '../playback/timer';
 import { eventLabel, inspectionAvailability } from './inspection-state';
 import { formatMetric } from '../components/metric-format';
@@ -27,6 +27,7 @@ type CpuState = {
   completed?: CompletedRun;
   // Boundary zero is before event zero; boundary n is after events[n - 1].
   boundary: number;
+  playbackTime: number;
   announcement: string;
   playing: boolean;
   speed: PlaybackSpeed;
@@ -69,8 +70,31 @@ export function createCpuStore() {
   let request = 0;
   const { stop: stopTimer, schedule: schedulePlayback } = createPlaybackTimer(
     () => store.getState(),
-    () => store.getState().step(1, 'playback'),
+    () =>
+      advanceTo(
+        Math.min(
+          store.getState().playbackTime + 1,
+          store.getState().completed?.result.finalTime ?? 0,
+        ),
+      ),
+    cpuPlaybackIntervals,
   );
+  function advanceTo(time: number) {
+    const { completed, boundary } = store.getState();
+    if (!completed?.result.trace) return;
+    const events = completed.result.trace.events;
+    let next = boundary;
+    // Consume only recorded events; the presentation clock never schedules work.
+    while (next < events.length && events[next].time <= time) next++;
+    const finished = time >= completed.result.finalTime;
+    if (finished) stopTimer();
+    store.setState({
+      playbackTime: time,
+      boundary: next,
+      playing: !finished,
+      ...(finished ? { announcement: 'Playback completed' } : {}),
+    });
+  }
   const store = createStore<CpuState>()((set, get) => ({
     draft: initialDraft(),
     exampleModified: false,
@@ -86,6 +110,7 @@ export function createCpuStore() {
         completed: undefined,
         playing: false,
         boundary: 0,
+        playbackTime: 0,
         announcement: '',
         fields: {},
         error: undefined,
@@ -95,6 +120,7 @@ export function createCpuStore() {
     status: 'idle',
     fields: {},
     boundary: 0,
+    playbackTime: 0,
     announcement: '',
     playing: false,
     speed: 1,
@@ -104,12 +130,13 @@ export function createCpuStore() {
       if (get().playing) schedulePlayback();
     },
     play: () => {
-      const { completed, boundary, playing } = get();
+      const { completed, boundary, playing, playbackTime } = get();
       if (playing || inspectionAvailability(completed) !== 'ready') return;
       const count = completed?.result.trace?.events.length ?? 0;
       if (boundary >= count) return;
       set({ playing: true, announcement: 'Playback started' });
-      schedulePlayback();
+      advanceTo(playbackTime);
+      if (get().playing) schedulePlayback();
     },
     pause: () => {
       stopTimer();
@@ -122,6 +149,7 @@ export function createCpuStore() {
       set({
         playing: false,
         boundary: 0,
+        playbackTime: 0,
         announcement: 'Playback reset. Initial state',
       });
     },
@@ -137,6 +165,10 @@ export function createCpuStore() {
       stopTimer();
       set({
         boundary,
+        playbackTime:
+          boundary === 0
+            ? 0
+            : completed!.result.trace!.events[boundary - 1].time,
         playing: false,
         announcement: get().playing ? 'Playback paused' : '',
       });
@@ -161,6 +193,7 @@ export function createCpuStore() {
       const event = events[next - 1];
       set({
         boundary: next,
+        playbackTime: event?.time ?? 0,
         playing: !manual && !finished,
         announcement: !manual
           ? finished
@@ -182,6 +215,7 @@ export function createCpuStore() {
         completed: undefined,
         playing: false,
         boundary: 0,
+        playbackTime: 0,
         announcement: '',
         fields: {},
         error: undefined,
@@ -207,6 +241,7 @@ export function createCpuStore() {
           completed: undefined,
           playing: false,
           boundary: 0,
+          playbackTime: 0,
           announcement: '',
         });
         return;
@@ -220,6 +255,7 @@ export function createCpuStore() {
         completed: undefined,
         playing: false,
         boundary: 0,
+        playbackTime: 0,
         announcement: '',
       });
       try {
@@ -234,6 +270,7 @@ export function createCpuStore() {
             status: 'idle',
             completed: { configuration, result: outcome.result },
             boundary: 0,
+            playbackTime: 0,
             announcement: '',
           });
         } else if (outcome.status === 'failed') {

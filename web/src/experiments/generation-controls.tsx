@@ -1,3 +1,4 @@
+import { Disclosure } from '../components/disclosure';
 import { Button, Input, Select, Textarea } from '../components/controls';
 import type {
   CpuGeneratorDraft,
@@ -74,27 +75,38 @@ export function GenerationControls(props: Props) {
               </option>
             ))}
           </Select>
-          {field('seed', 'Seed')}
           {field('processCount', 'Process count')}
-          {draft.kind === 'uniform' && (
-            <>
-              {field(
-                'maxArrivalTime',
-                'Maximum arrival time',
-                'Arrivals range from 0 to this inclusive bound, in simulated ticks.',
-              )}
-              {field(
-                'minCpuBurst',
-                'Minimum CPU burst',
-                'Inclusive bound in simulated ticks.',
-              )}
-              {field(
-                'maxCpuBurst',
-                'Maximum CPU burst',
-                'Inclusive bound in simulated ticks.',
-              )}
-            </>
-          )}
+          <Disclosure
+            title="Advanced generator settings"
+            attention={
+              Object.keys(fields).some(
+                (key) => !['/processCount'].includes(key),
+              )
+                ? fields
+                : false
+            }
+          >
+            {field('seed', 'Seed')}
+            {draft.kind === 'uniform' && (
+              <>
+                {field(
+                  'maxArrivalTime',
+                  'Maximum arrival time',
+                  'Arrivals range from 0 to this inclusive bound, in simulated ticks.',
+                )}
+                {field(
+                  'minCpuBurst',
+                  'Minimum CPU burst',
+                  'Inclusive bound in simulated ticks.',
+                )}
+                {field(
+                  'maxCpuBurst',
+                  'Maximum CPU burst',
+                  'Inclusive bound in simulated ticks.',
+                )}
+              </>
+            )}
+          </Disclosure>
           <p className="text-label text-secondary">
             Synthetic CPU-only processes. Mixed burst lengths refers to CPU
             bursts; no I/O is modeled.
@@ -121,8 +133,6 @@ export function GenerationControls(props: Props) {
             <option value="repeated">Repeated</option>
             <option value="localityHeavy">Locality-heavy</option>
           </Select>
-          {(draft.kind === 'uniform' || draft.kind === 'localityHeavy') &&
-            field('seed', 'Seed')}
           {field('referenceCount', 'Reference count')}
           {draft.kind !== 'repeated' && field('pageCount', 'Page count')}
           {draft.kind === 'sequential' &&
@@ -140,20 +150,37 @@ export function GenerationControls(props: Props) {
               }}
             />
           )}
-          {draft.kind === 'localityHeavy' && (
-            <>
-              {field('workingSetSize', 'Working-set size')}
-              {field(
-                'phaseLength',
-                'Phase length',
-                'References per working-set phase.',
+          {(draft.kind === 'uniform' || draft.kind === 'localityHeavy') && (
+            <Disclosure
+              title="Advanced generator settings"
+              attention={
+                Object.keys(fields).some(
+                  (key) =>
+                    !['/referenceCount', '/pageCount', '/pattern'].includes(
+                      key,
+                    ),
+                )
+                  ? fields
+                  : false
+              }
+            >
+              {field('seed', 'Seed')}
+              {draft.kind === 'localityHeavy' && (
+                <>
+                  {field('workingSetSize', 'Working-set size')}
+                  {field(
+                    'phaseLength',
+                    'Phase length',
+                    'References per working-set phase.',
+                  )}
+                  {field(
+                    'hotAccessPercentage',
+                    'Hot-access percentage',
+                    '0–100. Probability of choosing the hot-access branch, not the measured proportion in the working set.',
+                  )}
+                </>
               )}
-              {field(
-                'hotAccessPercentage',
-                'Hot-access percentage',
-                '0–100. Probability of choosing the hot-access branch, not the measured proportion in the working set.',
-              )}
-            </>
+            </Disclosure>
           )}
         </>
       )}

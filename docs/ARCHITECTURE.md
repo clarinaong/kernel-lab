@@ -79,7 +79,9 @@ or memory consumption on every device.
 
 React mounts the screens and [Zustand stores](../web/src/cpu/store.ts) own draft
 strings, validation errors, captured run configurations, results, and playback
-state. The [experiment store](../web/src/experiments/store.ts) captures the shared
+state. Native disclosures keep advanced settings and detailed results mounted
+while reducing the initial interface; validation failures reveal hidden fields.
+The [experiment store](../web/src/experiments/store.ts) captures the shared
 workload and per-policy inputs before running jobs sequentially. Draft edits
 invalidate results that no longer match the configuration. Navigating away
 abandons active work and releases screen-owned state; persistence is explicit.
@@ -93,7 +95,12 @@ and Clock bit/hand deltas. Explanations refer to the selected engine event.
 
 Playback changes a boundary into that completed history. Moving backward replays
 the recorded changes to the requested boundary; it does not rerun the policy or
-reverse a running simulation. Playback pauses when the page is hidden. Completed-run
+reverse a running simulation. CPU playback advances a presentation clock by one simulated tick per second at
+1×, applying all recorded events up to that tick in their original order. The
+timeline marker can move between events; the inspector continues to show the
+selected recorded boundary. Manual stepping retains individual same-time events.
+Memory playback advances one reference every 1.5 seconds at 1×. Both pause when
+the page is hidden. Completed-run
 metrics remain unchanged as the user steps through intermediate state.
 
 The frontend limits CPU timeline/inspection rendering to 1,000 events, intervals,

@@ -1,3 +1,4 @@
+import { Disclosure } from '../components/disclosure';
 import { useMemo } from 'react';
 import { Select } from '../components/controls';
 import { ComparisonTable } from '../components/comparison-table';
@@ -188,26 +189,28 @@ function Inspection({
           </div>
         ))}
       </div>
-      <ComparisonTable
-        caption="Process states (simulated ticks)"
-        columns={columns}
-        rows={state.processes}
-        rowKey={(row) => String(row.processIndex)}
-        rowHeader="process"
-        emptyMessage="The workload contains no processes."
-      />
-      <div className="space-y-2">
-        <h3 className="font-semibold">Completed processes</h3>
-        {completed.length ? (
-          <ul className="flex flex-wrap gap-3">
-            {completed.map((row) => (
-              <li key={row.processIndex}>{process(row.processIndex)}</li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-secondary">None</p>
-        )}
-      </div>
+      <Disclosure title="Process state details">
+        <ComparisonTable
+          caption="Process states (simulated ticks)"
+          columns={columns}
+          rows={state.processes}
+          rowKey={(row) => String(row.processIndex)}
+          rowHeader="process"
+          emptyMessage="The workload contains no processes."
+        />
+        <div className="space-y-2">
+          <h3 className="font-semibold">Completed processes</h3>
+          {completed.length ? (
+            <ul className="flex flex-wrap gap-3">
+              {completed.map((row) => (
+                <li key={row.processIndex}>{process(row.processIndex)}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-secondary">None</p>
+          )}
+        </div>
+      </Disclosure>
     </section>
   );
 }

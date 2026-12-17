@@ -1,3 +1,4 @@
+import { revealLabDetails } from './disclosures';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { cpuExampleConfigurations, cpuExamples } from '../../src/cpu/examples';
@@ -161,15 +162,17 @@ for (const theme of ['light', 'dark']) {
         name: 'CPU educational examples',
       });
       const selector = examples.getByLabel('CPU example');
-      const load = examples.getByRole('button', { name: 'Load example' });
+      const load = examples.getByRole('button', { name: 'Apply to inputs' });
       const status = examples.getByRole('status', {
         name: 'Example configuration status',
       });
-      await expect(examples).toContainText('synthetic CPU-only simulations');
+      await expect(examples).toContainText('Examples (optional)');
+      await revealLabDetails(page);
       await expect(load).toHaveAccessibleDescription(
-        /replaces current inputs and clears results/,
+        /Applies this preset to Simulation inputs and clears previous results/,
       );
       for (const example of cpuExamples) {
+        await revealLabDetails(page);
         await selector.selectOption(example.id);
         await expect(
           examples.getByText(example.description, { exact: true }),
@@ -178,7 +181,7 @@ for (const theme of ['light', 'dark']) {
         await page.keyboard.press('Tab');
         await expect(load).toBeFocused();
         await page.keyboard.press('Enter');
-        await expect(load).toBeFocused();
+        await expect(page.getByLabel('Scheduling algorithm')).toBeFocused();
         await expect(status).toHaveText(`Loaded example: ${example.label}.`);
         await expect(
           page.getByRole('region', { name: 'Completed-run metrics' }),
@@ -191,6 +194,7 @@ for (const theme of ['light', 'dark']) {
           fullPage: true,
         });
         await page.getByRole('button', { name: 'Run simulation' }).click();
+        await revealLabDetails(page, true);
         await expect(
           page.getByRole('region', { name: 'Completed-run metrics' }),
         ).toBeVisible();
@@ -213,10 +217,12 @@ for (const theme of ['light', 'dark']) {
       // Merely loading the first example did not create a worker; every Run
       // reuses the one owned worker for these small synthetic configurations.
       expect(workers).toHaveLength(1);
+      await revealLabDetails(page);
       await page.getByLabel('Priority-boost interval').fill('9');
       await expect(status).toHaveText(
         'Modified from example: MLFQ priority boosts.',
       );
+      await revealLabDetails(page);
       await load.click();
       await expect(page.getByLabel('Priority-boost interval')).toHaveValue('6');
       await expect(status).toHaveText('Loaded example: MLFQ priority boosts.');

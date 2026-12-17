@@ -1,3 +1,4 @@
+import { revealLabDetails } from './disclosures';
 import { navigateTo } from './navigation';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
@@ -67,8 +68,12 @@ for (const [module, sweep, theme, width] of [
     await page.goto('./#/experiments');
     await page.getByLabel('Theme', { exact: true }).selectOption(theme);
     await page.getByLabel('Experiment module').selectOption(module);
-    if (sweep) await page.getByLabel('Experiment type').selectOption('sweep');
+    if (sweep) {
+      await revealLabDetails(page);
+      await page.getByLabel('Experiment type').selectOption('sweep');
+    }
     await page.getByLabel('Workload source').selectOption('generated');
+    await revealLabDetails(page);
     await page.getByLabel('Seed', { exact: true }).fill('12345');
     await page
       .getByLabel(module === 'cpu' ? 'Process count' : 'Reference count', {
@@ -189,8 +194,10 @@ test('cancelled sweep downloads retain incomplete jobs and a fresh comparison ha
 }, info) => {
   await page.goto('./#/experiments');
   await page.getByLabel('Experiment module').selectOption('memory');
+  await revealLabDetails(page);
   await page.getByLabel('Experiment type').selectOption('sweep');
   await page.getByLabel('Workload source').selectOption('generated');
+  await revealLabDetails(page);
   await page.getByLabel('Reference count', { exact: true }).fill('40000');
   await page.getByRole('button', { name: 'Generate workload' }).click();
   await expect(page.getByRole('button', { name: 'Run sweep' })).toBeEnabled();
@@ -217,6 +224,7 @@ test('cancelled sweep downloads retain incomplete jobs and a fresh comparison ha
   for (const row of rows)
     if (row[headers.indexOf('job_status')] !== 'completed')
       expect(row[headers.indexOf('fault_rate_fraction')]).toBe('');
+  await revealLabDetails(page);
   await page.getByLabel('Experiment type').selectOption('single');
   await page.getByLabel('Reference count', { exact: true }).fill('20');
   await expect(

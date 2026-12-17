@@ -1,3 +1,4 @@
+import { reveal } from './reveal-details';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -43,10 +44,12 @@ function choose(id: CpuExampleId) {
 }
 function load(id: CpuExampleId) {
   choose(id);
-  fireEvent.click(button('Load example'));
+  fireEvent.click(button('Apply to inputs'));
+  if (vi.isFakeTimers()) act(() => vi.advanceTimersByTime(16));
 }
 async function run() {
   await act(async () => fireEvent.click(button('Run simulation')));
+  if (vi.isFakeTimers()) act(() => vi.advanceTimersByTime(16));
 }
 function expected(
   algorithm: CpuWorkload['algorithm'],
@@ -174,14 +177,14 @@ test('previewing an example leaves manual inputs and completed results unchanged
   render(<CpuScreen />);
   await run();
   choose('mlfq-boosts');
-  expect(status()).toHaveTextContent('Manual configuration.');
+  expect(status()).toHaveTextContent('Using the values in Simulation inputs.');
   expect(screen.getByLabelText('Scheduling algorithm')).toHaveValue('fcfs');
   expect(
-    screen.getByRole('region', { name: 'Completed-run metrics' }),
+    reveal(screen.getByRole('region', { name: 'Completed-run metrics' })),
   ).toBeVisible();
-  expect(screen.getByText(cpuExamples[4].description)).toBeVisible();
-  expect(button('Load example')).toHaveAccessibleDescription(
-    /replaces current inputs and clears results/,
+  expect(reveal(screen.getByText(cpuExamples[4].description))).toBeVisible();
+  expect(button('Apply to inputs')).toHaveAccessibleDescription(
+    /Applies this preset to Simulation inputs and clears previous results/,
   );
   expect(worker.execute).toHaveBeenCalledTimes(1);
 });

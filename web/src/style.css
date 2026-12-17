@@ -142,7 +142,7 @@
 }
 :focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 4px;
+  outline-offset: 1px;
 }
 [aria-current='page'] {
   font-weight: 600;
@@ -948,15 +948,6 @@ button,
 .process-row .field-error {
   grid-column: 1 / -1;
 }
-.module-sidebar .example-controls {
-  margin-top: 1.25rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--line);
-}
-.module-sidebar .example-controls > p {
-  font-size: 0.75rem;
-  line-height: 1.55;
-}
 .module-sidebar .example-controls > h3 {
   font-size: 0.875rem;
 }
@@ -1387,4 +1378,36 @@ button,
     grid-column: 3;
     grid-row: 1;
   }
+}
+
+/* Optional detail stays available without competing with the next action. */
+.progressive-disclosure > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 0.625rem;
+  color: var(--primary);
+}
+.disclosure-body {
+  padding-block: 0.75rem;
+}
+.example-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1.5rem;
+  min-width: 0;
+}
+.example-controls > .progressive-disclosure {
+  max-width: 28rem;
+  min-width: 0;
+}
+.example-controls > p {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+/* Native selects may retain :focus-visible after mouse selection. Keep their
+   keyboard focus indicator while avoiding a persistent pointer-selection halo. */
+html[data-input-method='pointer'] select:focus-visible {
+  outline: none;
 }

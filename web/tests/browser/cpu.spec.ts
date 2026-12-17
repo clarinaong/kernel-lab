@@ -1,3 +1,4 @@
+import { revealLabDetails } from './disclosures';
 import { engineReference } from './engine-reference';
 import { formatMetric } from '../../src/components/metric-format';
 import type { CpuWorkload } from '../../src/types/generated/inputs';
@@ -49,6 +50,7 @@ for (const theme of ['light', 'dark']) {
       await run.focus();
       await expect(run).toBeFocused();
       await page.keyboard.press('Enter');
+      await revealLabDetails(page, true);
       const results = page.getByRole('region', {
         name: 'Completed-run metrics',
       });
@@ -206,6 +208,7 @@ for (const theme of ['light', 'dark']) {
         fullPage: true,
       });
       await boundary.selectOption('3');
+      await revealLabDetails(page);
       await page.getByLabel('Context-switch overhead').fill('1');
       await expect(page.getByRole('table')).toHaveCount(0);
       await expect(page.getByLabel('Inspect trace boundary')).toHaveCount(0);
@@ -228,6 +231,7 @@ test('Rust semantic errors are associated with controls and empty workloads exec
   const first = page.getByRole('group', { name: 'Process 1', exact: true });
   await first.getByLabel('CPU burst').fill('');
   await page.getByRole('button', { name: 'Run simulation' }).click();
+  await revealLabDetails(page, true);
   await expect(first.getByLabel('CPU burst')).toHaveAttribute(
     'aria-invalid',
     'true',
@@ -237,6 +241,7 @@ test('Rust semantic errors are associated with controls and empty workloads exec
   );
   await first.getByLabel('CPU burst').fill('0');
   await page.getByRole('button', { name: 'Run simulation' }).click();
+  await revealLabDetails(page, true);
   await expect(first.getByLabel('CPU burst')).toHaveAccessibleDescription(
     'Enter a whole number greater than zero.',
   );
@@ -245,6 +250,7 @@ test('Rust semantic errors are associated with controls and empty workloads exec
       .getByRole('button', { name: 'Remove process 1', exact: true })
       .click();
   await page.getByRole('button', { name: 'Run simulation' }).click();
+  await revealLabDetails(page, true);
   await expect(page.getByText('No processes were submitted.')).toBeVisible();
   await expect(page.getByText('Not available', { exact: true })).toHaveCount(9);
 });
@@ -305,9 +311,11 @@ for (const scenario of [
         .getByRole('group', { name: 'Process 2', exact: true })
         .getByLabel('Arrival time')
         .fill('3');
+      await revealLabDetails(page);
       await page.getByLabel('Context-switch overhead').fill('1');
     }
     await page.getByRole('button', { name: 'Run simulation' }).click();
+    await revealLabDetails(page, true);
     const chart = page.getByRole('img', { name: 'CPU execution timeline' });
     await expect(chart).toBeVisible();
     await expect(chart.locator(':scope > g > rect')).toHaveCount(
@@ -383,6 +391,7 @@ test('large traces show an explicit display limit while keeping engine metrics',
   await page.getByLabel('Scheduling algorithm').selectOption('roundRobin');
   await page.getByLabel('Time quantum', { exact: true }).fill('1');
   await page.getByRole('button', { name: 'Run simulation' }).click();
+  await revealLabDetails(page, true);
   await expect(
     page.getByRole('heading', { name: 'Timeline rendering limit exceeded' }),
   ).toBeVisible();
@@ -413,9 +422,12 @@ test('MLFQ inspection shows the engine boost order and reset budgets', async ({
   await second.getByLabel('Arrival time').fill('0');
   await second.getByLabel('CPU burst').fill('8');
   await page.getByLabel('Scheduling algorithm').selectOption('mlfq');
+  await revealLabDetails(page);
   await page.getByLabel('Queue quantums').fill('2,4');
+  await revealLabDetails(page);
   await page.getByLabel('Priority-boost interval').fill('6');
   await page.getByRole('button', { name: 'Run simulation' }).click();
+  await revealLabDetails(page, true);
   const boundary = page.getByLabel('Inspect trace boundary');
   await expect(boundary).toHaveValue('0');
   const boost = boundary.getByRole('option', {
@@ -460,6 +472,7 @@ test('steps through every SRTF event using one cursor, including preemption and 
   await page.goto('./#/cpu');
   await page.getByLabel('Scheduling algorithm').selectOption('srtf');
   await page.getByRole('button', { name: 'Run simulation' }).click();
+  await revealLabDetails(page, true);
   const selector = page.getByLabel('Inspect trace boundary');
   await expect(selector).toHaveValue('0');
   const next = page.getByRole('button', { name: 'Next event' });
@@ -586,9 +599,11 @@ test('steps through every SRTF event using one cursor, including preemption and 
     }
   }
   await page.getByRole('button', { name: 'Run simulation' }).click();
+  await revealLabDetails(page, true);
   await expect(selector).toHaveValue('0');
   await expect(previous).toBeDisabled();
   await next.click();
+  await revealLabDetails(page);
   await page.getByLabel('Context-switch overhead').fill('1');
   await expect(next).toBeDisabled();
   await expect(previous).toBeDisabled();
@@ -606,6 +621,7 @@ for (const theme of ['light', 'dark']) {
       await page.getByLabel('Theme', { exact: true }).selectOption(theme);
       await page.getByLabel('Scheduling algorithm').selectOption('srtf');
       await page.getByRole('button', { name: 'Run simulation' }).click();
+      await revealLabDetails(page, true);
       const selector = page.getByLabel('Inspect trace boundary');
       await expect(selector).toHaveValue('0');
       const position = () => selector.inputValue();
@@ -623,16 +639,16 @@ for (const theme of ['light', 'dark']) {
       await page.keyboard.press('Enter');
       await expect(pause).toBeFocused();
       await expect(announcement).toHaveText('Playback started');
-      await expect(selector).toHaveValue('1');
+      await expect(selector).not.toHaveValue('0');
       await page.keyboard.press('Space');
       await expect(play).toBeFocused();
       const pausedAt = await position();
       await expect(announcement).toHaveText('Playback paused');
-      await page.clock.runFor(650);
+      await page.clock.runFor(1950);
       await expect(selector).toHaveValue(pausedAt);
       await page.keyboard.press('Enter');
       await expect(pause).toBeFocused();
-      await expect.poll(position).toBe(String(Number(pausedAt) + 1));
+      await expect.poll(position).not.toBe(pausedAt);
       await reset.click();
       await expect(selector).toHaveValue('0');
       await expect(play).toBeEnabled();
@@ -658,7 +674,7 @@ for (const theme of ['light', 'dark']) {
       const speed = page.getByRole('combobox', { name: 'Playback speed' });
       await expect(speed).toHaveValue('1');
       await expect(speed).toHaveAccessibleDescription(
-        'Changes event playback speed, not simulated CPU time.',
+        '1× advances one simulated tick per second. Next event steps through individual decisions.',
       );
       await speed.focus();
       await page.keyboard.press('2');
@@ -691,6 +707,7 @@ for (const policy of ['fcfs', 'sjf', 'srtf', 'roundRobin', 'mlfq']) {
     await page.goto('./#/cpu');
     await page.getByLabel('Scheduling algorithm').selectOption(policy);
     await page.getByRole('button', { name: 'Run simulation' }).click();
+    await revealLabDetails(page, true);
     const explanations = page.getByRole('region', {
       name: 'Scheduling explanations',
     });
@@ -764,6 +781,7 @@ for (const policy of ['fcfs', 'sjf', 'srtf', 'roundRobin', 'mlfq']) {
     await expect(explanations).toContainText(
       'No trace events have been applied yet',
     );
+    await revealLabDetails(page);
     await page.getByLabel('Context-switch overhead').fill('1');
     await expect(explanations).toHaveCount(0);
   });
@@ -784,8 +802,10 @@ test('MLFQ explains preserved budgets from a higher-priority arrival', async ({
   await second.getByLabel('Arrival time').fill('3');
   await second.getByLabel('CPU burst').fill('1');
   await page.getByLabel('Scheduling algorithm').selectOption('mlfq');
+  await revealLabDetails(page);
   await page.getByLabel('Queue quantums').fill('2,4');
   await page.getByRole('button', { name: 'Run simulation' }).click();
+  await revealLabDetails(page, true);
   await inspectEvent(page, /^Event \d+ · 3 ticks · Priority preemption · P1$/);
   await expect(
     page.getByRole('region', { name: 'Scheduling explanations' }),
@@ -828,9 +848,12 @@ for (const type of ['fcfs', 'sjf', 'srtf', 'roundRobin', 'mlfq'] as const) {
       .getByRole('group', { name: 'Process 3', exact: true })
       .getByLabel('Arrival time')
       .fill('1');
+    await revealLabDetails(page);
     await page.getByLabel('Context-switch overhead').fill('1');
     if (type === 'mlfq') {
+      await revealLabDetails(page);
       await page.getByLabel('Queue quantums', { exact: true }).fill('2, 4');
+      await revealLabDetails(page);
       await page
         .getByLabel('Priority-boost interval', { exact: true })
         .fill('4');
@@ -838,6 +861,7 @@ for (const type of ['fcfs', 'sjf', 'srtf', 'roundRobin', 'mlfq'] as const) {
     await page
       .getByRole('button', { name: 'Run simulation', exact: true })
       .click();
+    await revealLabDetails(page, true);
     const selector = page.getByLabel('Inspect trace boundary');
     await expect(selector).toBeVisible();
     await page.getByText('View timeline data', { exact: true }).click();

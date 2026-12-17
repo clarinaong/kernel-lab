@@ -1,3 +1,4 @@
+import { revealLabDetails } from '../browser/disclosures';
 import { Buffer } from 'node:buffer';
 import { expect, test as base, type Page } from '@playwright/test';
 import type { ExperimentExport } from '../../src/exports/serialize';
@@ -144,6 +145,7 @@ for (const module of ['cpu', 'memory'] as const) {
     await expect(page.getByLabel('Theme', { exact: true })).toHaveValue('dark');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await button(page, 'Run simulation').click();
+    await revealLabDetails(page, true);
     await expect(
       page.getByText('Simulation complete. Results are available below.', {
         exact: true,
@@ -206,6 +208,7 @@ for (const module of ['cpu', 'memory'] as const) {
       'completed',
     );
     await page.getByLabel('Workload source').selectOption('generated');
+    await revealLabDetails(page);
     await page.getByLabel('Seed', { exact: true }).fill('42');
     await page
       .getByLabel(module === 'cpu' ? 'Process count' : 'Reference count', {
@@ -222,6 +225,7 @@ for (const module of ['cpu', 'memory'] as const) {
     expect(generated.inputMode).toBe('generated');
     expect(generated.generation?.generatorVersion).toBeTruthy();
     expect(generated.module).toBe(module);
+    await revealLabDetails(page);
     await page.getByLabel('Experiment type').selectOption('sweep');
     await page.getByLabel('Sweep start').fill('1');
     await page.getByLabel('Sweep end').fill('2');
@@ -244,6 +248,7 @@ test('real progress can be cancelled before a fresh successful comparison', asyn
   await page.goto('./#/experiments');
   await page.getByLabel('Experiment module').selectOption('memory');
   await page.getByLabel('Workload source').selectOption('generated');
+  await revealLabDetails(page);
   await page.getByLabel('Seed', { exact: true }).fill('42');
   await page.getByLabel('Reference count', { exact: true }).fill('40000');
   await button(page, 'Generate workload').click();

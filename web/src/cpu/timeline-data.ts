@@ -42,23 +42,25 @@ export function timelineGeometry(
 ) {
   const width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, intervals.length * 48));
   const plotWidth = width - PADDING * 2;
-  const position = (time: number) =>
-    PADDING + (finalTime > 0 ? (time / finalTime) * plotWidth : 0);
-  // Estimate label space from the largest timestamp, then generate at most five
-  // ticks. No iteration or allocation depends on the number of simulated ticks.
   const labelWidth =
     formatMetric(finalTime, { format: 'count' }).length * 8 + 24;
-  const tickCount = Math.min(
-    5,
-    Math.max(2, Math.floor(plotWidth / labelWidth) + 1),
+  const desiredIntervals = Math.max(
+    1,
+    Math.min(7, Math.floor(plotWidth / labelWidth)),
   );
-  const ticks = [
-    ...new Set(
-      Array.from({ length: tickCount }, (_, index) =>
-        Math.floor(finalTime * (index / (tickCount - 1))),
-      ),
-    ),
-  ];
+  const rawStep = finalTime > 0 ? finalTime / desiredIntervals : 1;
+  const magnitude = 10 ** Math.floor(Math.log10(Math.max(1, rawStep)));
+  const fraction = rawStep / magnitude;
+  const step =
+    (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10) *
+    magnitude;
+  const axisEnd = finalTime > 0 ? Math.ceil(finalTime / step) * step : 0;
+  const position = (time: number) =>
+    PADDING + (axisEnd > 0 ? (time / axisEnd) * plotWidth : 0);
+  const ticks = Array.from(
+    { length: axisEnd > 0 ? Math.round(axisEnd / step) + 1 : 1 },
+    (_, index) => index * step,
+  );
   return {
     width,
     position,
@@ -70,8 +72,8 @@ export function timelineGeometry(
       // Compute duration before scaling: subtracting two large scaled positions
       // could erase a tiny interval. Never widen or merge it for legibility.
       width:
-        finalTime > 0
-          ? ((interval.end - interval.start) / finalTime) * plotWidth
+        axisEnd > 0
+          ? ((interval.end - interval.start) / axisEnd) * plotWidth
           : 0,
     })),
   };

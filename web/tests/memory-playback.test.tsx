@@ -1,3 +1,4 @@
+import { reveal } from './reveal-details';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -94,24 +95,26 @@ test('play, pause, resume, completion and reset preserve trace, final metrics, s
   const original = structuredClone(stored);
   worker.execute.mockResolvedValue({ status: 'completed', result: stored });
   await ready();
-  const metrics = screen.getByRole('region', { name: 'Completed-run results' });
+  const metrics = reveal(
+    screen.getByRole('region', { name: 'Completed-run results' }),
+  );
   const text = metrics.textContent;
   button('Play').focus();
   fireEvent.click(button('Play'));
   expect(button('Pause')).toHaveFocus();
   fireEvent.click(button('Pause'));
-  advance(5000);
+  advance(15000);
   expect(position()).toHaveTextContent('Before reference 0');
   expect(button('Play')).toHaveFocus();
   fireEvent.click(button('Play'));
-  advance(1000);
+  advance(3000);
   expect(position()).toHaveTextContent('Reference 1 · Page 1');
   expect(announcement()).toHaveTextContent(/^Playback started$/);
-  advance(2500);
+  advance(7500);
   expect(button('Play')).toBeDisabled();
   expect(announcement()).toHaveTextContent(/^Playback completed$/);
   // jsdom schedules a rendering tick to fix focus after a button is disabled.
-  advance(16);
+  advance(48);
   expect(vi.getTimerCount()).toBe(0);
   fireEvent.change(screen.getByLabelText('Playback speed'), {
     target: { value: '2' },
@@ -124,10 +127,10 @@ test('play, pause, resume, completion and reset preserve trace, final metrics, s
   expect(worker.execute).toHaveBeenCalledTimes(1);
 });
 test.each([
-  [0.5, 1000],
-  [1, 500],
-  [2, 250],
-  [4, 125],
+  [0.5, 3000],
+  [1, 1500],
+  [2, 750],
+  [4, 375],
 ])(
   'speed %s waits %s ms and changes restart the full interval',
   async (speed, interval) => {
@@ -137,14 +140,14 @@ test.each([
         target: { value: '2' },
       });
     fireEvent.click(button('Play'));
-    advance(100);
+    advance(300);
     fireEvent.change(screen.getByLabelText('Playback speed'), {
       target: { value: String(speed) },
     });
     const remaining = interval;
     advance(remaining - 1);
     expect(position()).toHaveTextContent('Before reference 0');
-    advance(1);
+    advance(3);
     expect(position()).toHaveTextContent('Reference 0 · Page 0');
     advance(interval);
     expect(position()).toHaveTextContent('Reference 1 · Page 1');
@@ -164,7 +167,7 @@ test.each([
   const text = position().textContent;
   expect(announcement()).toHaveTextContent('Playback paused');
   expect(vi.getTimerCount()).toBe(0);
-  advance(10000);
+  advance(30000);
   expect(position().textContent).toBe(text);
 });
 test('edits, new runs, hidden documents and unmount stop playback under Strict Mode', async () => {
@@ -190,7 +193,7 @@ test('edits, new runs, hidden documents and unmount stop playback under Strict M
   expect(announcement()).toHaveTextContent('Playback paused');
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   fireEvent(document, new Event('visibilitychange'));
-  advance(5000);
+  advance(15000);
   expect(position()).toHaveTextContent('Before reference 0');
   fireEvent.click(button('Play'));
   view.unmount();
@@ -248,7 +251,7 @@ test('reference window follows playback without focus movement, frame pagination
   fireEvent.click(button('Next frame page'));
   button('Play').focus();
   fireEvent.click(button('Play'));
-  advance(6500);
+  advance(19500);
   expect(button('Pause')).toHaveFocus();
   expect(button('Reference 12, page 12: Fault')).toHaveAttribute(
     'aria-pressed',
@@ -266,7 +269,7 @@ test('Clock scanning, bits and hand apply and reverse as one complete reference'
   await run();
   fireEvent.click(button('Reference 2, page 2: Fault'));
   fireEvent.click(button('Play'));
-  advance(500);
+  advance(1500);
   expect(screen.getByText('Current hand: frame 1.')).toBeVisible();
   expect(screen.getAllByText('Reference bit: 0')).toHaveLength(2);
   expect(screen.getAllByText('Reference bit: 1')).toHaveLength(1);
@@ -278,9 +281,9 @@ test('Clock scanning, bits and hand apply and reverse as one complete reference'
 test('reset during playback cancels the next reference without clearing results', async () => {
   await ready();
   fireEvent.click(button('Play'));
-  advance(500);
+  advance(1500);
   fireEvent.click(button('Reset'));
-  advance(5000);
+  advance(15000);
   expect(position()).toHaveTextContent('Before reference 0');
   expect(vi.getTimerCount()).toBe(0);
   expect(worker.execute).toHaveBeenCalledTimes(1);

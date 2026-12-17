@@ -238,7 +238,7 @@ test('handles huge timestamps and subpixel intervals with bounded geometry and e
   expect(geometry.width).toBeLessThanOrEqual(1440);
   expect(geometry.ticks.length).toBeLessThanOrEqual(5);
   expect(geometry.ticks[0].time).toBe(0);
-  expect(geometry.ticks.at(-1)?.time).toBe(max);
+  expect(geometry.ticks.at(-1)?.time).toBeGreaterThanOrEqual(max);
   expect(geometry.segments[1].width).toBeGreaterThan(0);
   expect(geometry.segments[1].width).toBeLessThan(1);
   expect(
@@ -338,4 +338,54 @@ test('places the inspected marker on the simulated-time scale without changing f
   expect(
     screen.queryByLabelText('Inspected time marker'),
   ).not.toBeInTheDocument();
+});
+
+test('labels the short P2 and P3 segments in the convoy example without widening them', () => {
+  const intervals: CpuInterval[] = [
+    { type: 'execution', processId: 'P1', start: 0, end: 12 },
+    { type: 'execution', processId: 'P2', start: 12, end: 13 },
+    { type: 'execution', processId: 'P3', start: 13, end: 14 },
+  ];
+  const { container } = render(<CpuTimeline run={run(intervals)} />);
+  const segments = container.querySelectorAll('svg > g > rect');
+  expect(
+    Number(segments[0].getAttribute('width')) /
+      Number(segments[1].getAttribute('width')),
+  ).toBeCloseTo(12);
+  for (const label of ['P1', 'P2', 'P3'])
+    expect(
+      Array.from(
+        container.querySelectorAll('svg > g > text'),
+        (node) => node.textContent,
+      ),
+    ).toContain(label);
+});
+
+test.each([1, 8, 13, 14, 999, Number.MAX_SAFE_INTEGER])(
+  'axis intervals are uniform and bounded for duration %s',
+  (duration) => {
+    const geometry = timelineGeometry(
+      [{ type: 'execution', processId: 'P1', start: 0, end: duration }],
+      duration,
+    );
+    expect(geometry.ticks.length).toBeLessThanOrEqual(8);
+    expect(geometry.ticks[0].time).toBe(0);
+    expect(geometry.ticks.at(-1)!.time).toBeGreaterThanOrEqual(duration);
+    const step = geometry.ticks[1].time;
+    const spacing = geometry.ticks[1].x - geometry.ticks[0].x;
+    for (let index = 1; index < geometry.ticks.length; index++) {
+      expect(geometry.ticks[index].time - geometry.ticks[index - 1].time).toBe(
+        step,
+      );
+      expect(geometry.ticks[index].x - geometry.ticks[index - 1].x).toBeCloseTo(
+        spacing,
+      );
+    }
+  },
+);
+
+test('the fourteen-tick convoy axis uses even two-tick intervals', () => {
+  expect(timelineGeometry([], 14).ticks.map((tick) => tick.time)).toEqual([
+    0, 2, 4, 6, 8, 10, 12, 14,
+  ]);
 });

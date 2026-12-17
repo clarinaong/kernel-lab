@@ -1,3 +1,4 @@
+import { revealLabDetails } from './disclosures';
 import { navigateTo } from './navigation';
 import { expect, test } from '@playwright/test';
 
@@ -14,6 +15,7 @@ for (const theme of ['light', 'dark']) {
         const button = (name: string) =>
           page.getByRole('button', { name, exact: true });
         await button('Run simulation').click();
+        await revealLabDetails(page, true);
         const inspection = page.getByRole('region', {
           name: 'Frame inspection',
           exact: true,
@@ -61,7 +63,7 @@ for (const theme of ['light', 'dark']) {
           window.scrollTo({ top: 0, behavior: 'instant' }),
         );
         const scroll = await page.evaluate(() => window.scrollY);
-        await expect(button('Play')).toBeDisabled();
+        await expect(button('Play')).toBeDisabled({ timeout: 15000 });
         expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
         await expect(button('Next reference')).toBeDisabled();
         await expect(frames.getByRole('listitem')).toHaveText(
@@ -93,7 +95,7 @@ for (const theme of ['light', 'dark']) {
         await button('Play').click();
         await navigateTo(page, 'CPU Scheduling');
         await navigateTo(page, 'Page Replacement');
-        await expect(button('Play')).toBeDisabled();
+        await expect(button('Play')).toBeDisabled({ timeout: 15000 });
       });
     }
   }

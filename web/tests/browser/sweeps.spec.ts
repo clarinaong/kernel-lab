@@ -1,3 +1,4 @@
+import { revealLabDetails } from './disclosures';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -80,9 +81,11 @@ for (const theme of ['light', 'dark']) {
     });
     await page.goto('./#/experiments');
     await page.getByLabel('Theme', { exact: true }).selectOption(theme);
+    await revealLabDetails(page);
     await page.getByLabel('Experiment type').selectOption('sweep');
     await page.getByLabel('Sweep parameter').selectOption('quantum');
     await range(page, '1', '3', '1');
+    await revealLabDetails(page);
     await page.getByLabel('Context-switch overhead').fill('1');
     for (const [index, burst] of [5, 3, 1].entries()) {
       const process = page.getByRole('group', {
@@ -206,6 +209,7 @@ for (const theme of ['light', 'dark']) {
     });
 
     await page.getByLabel('Experiment module').selectOption('memory');
+    await revealLabDetails(page);
     await page.getByLabel('Experiment type').selectOption('sweep');
     await range(page, '3', '4', '1');
     await page.getByLabel('LRU', { exact: true }).uncheck();
@@ -262,8 +266,10 @@ test('cancel a real sweep, retain not-run rows and run a fresh sweep without rel
   page.on('worker', (worker) => workers.push(worker.url()));
   await page.goto('./#/experiments');
   await page.getByLabel('Experiment module').selectOption('memory');
+  await revealLabDetails(page);
   await page.getByLabel('Experiment type').selectOption('sweep');
   await page.getByLabel('Workload source').selectOption('generated');
+  await revealLabDetails(page);
   await page.getByLabel('Reference count').fill('40000');
   await page.getByLabel('LRU', { exact: true }).uncheck();
   await range(page, '3', '4', '1');

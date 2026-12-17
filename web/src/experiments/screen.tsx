@@ -1,3 +1,4 @@
+import { Disclosure } from '../components/disclosure';
 import { SaveControls } from '../saved/save-controls';
 import type { SavedRecord } from '../saved/records';
 import { SweepResults } from './sweep-results';
@@ -175,6 +176,7 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
         <option value="cpu">CPU Scheduling</option>
         <option value="memory">Page Replacement</option>
       </Select>
+
       <ExperimentLayout
         configuration={
           <form
@@ -187,27 +189,35 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
               void run();
             }}
           >
-            <h2 className="text-xl font-semibold">Configuration</h2>
-            <Select
-              label="Experiment type"
-              value={config.experimentMode}
-              onChange={(event) =>
-                state.setExperimentMode(
-                  event.target.value === 'sweep' ? 'sweep' : 'single',
-                )
-              }
-            >
-              <option value="single">Single comparison</option>
-              <option value="sweep">Parameter sweep</option>
-            </Select>
-            {sweeping && (
-              <SweepControls
-                module={state.module}
-                draft={config.sweep}
-                selectedCount={config.selected.length}
-                edit={state.editSweep}
-              />
-            )}
+            <h2 className="text-xl font-semibold">
+              Choose algorithms and workload
+            </h2>
+            <Disclosure title="Parameter sweeps" attention={sweeping}>
+              <p>
+                Compare algorithms first, or vary one setting across a range of
+                values.
+              </p>
+              <Select
+                label="Experiment type"
+                value={config.experimentMode}
+                onChange={(event) =>
+                  state.setExperimentMode(
+                    event.target.value === 'sweep' ? 'sweep' : 'single',
+                  )
+                }
+              >
+                <option value="single">Compare algorithms</option>
+                <option value="sweep">Parameter sweep</option>
+              </Select>
+              {sweeping && (
+                <SweepControls
+                  module={state.module}
+                  draft={config.sweep}
+                  selectedCount={config.selected.length}
+                  edit={state.editSweep}
+                />
+              )}
+            </Disclosure>
             <Select
               label="Workload source"
               value={config.inputMode}
@@ -286,49 +296,65 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
                     }
                   />
                 )}
-                {config.selected.includes('mlfq') && !quantumSweep && (
-                  <>
-                    <Input
-                      label="Queue quantums"
-                      error={
-                        Object.entries(fields)
-                          .filter(([key]) =>
-                            key.startsWith('/algorithm/timeQuantums'),
-                          )
-                          .map(
-                            ([key, message]) =>
-                              `Queue ${Number(key.split('/')[3]) + 1}: ${message}`,
-                          )
-                          .join(' ') || undefined
-                      }
-                      helpText="Comma-separated simulated ticks, highest to lowest priority."
-                      value={draft.quantums}
-                      onChange={(event) =>
-                        updateCpu('quantums', event.target.value)
-                      }
-                    />
-                    <Input
-                      label="Priority-boost interval"
-                      error={fields['/algorithm/priorityBoostInterval']}
-                      helpText="Simulated ticks between boosts. Leave blank to disable boosts."
-                      value={draft.boost}
-                      onChange={(event) =>
-                        updateCpu('boost', event.target.value)
-                      }
-                    />
-                  </>
-                )}
-                {!(sweeping && config.sweep.parameter === 'overhead') && (
-                  <Input
-                    label="Context-switch overhead"
-                    error={fields['/contextSwitchOverhead']}
-                    inputMode="numeric"
-                    helpText="Shared simulated ticks per context switch."
-                    value={draft.overhead}
-                    onChange={(event) =>
-                      updateCpu('overhead', event.target.value)
+                {(!(sweeping && config.sweep.parameter === 'overhead') ||
+                  (config.selected.includes('mlfq') && !quantumSweep)) && (
+                  <Disclosure
+                    title={
+                      sweeping && config.sweep.parameter === 'overhead'
+                        ? 'Advanced settings · MLFQ tuning'
+                        : `Advanced settings · overhead ${draft.overhead || 'unset'} ticks${config.selected.includes('mlfq') && !quantumSweep ? ' · MLFQ tuning' : ''}`
                     }
-                  />
+                    attention={Object.keys(fields).some(
+                      (key) =>
+                        key === '/contextSwitchOverhead' ||
+                        key.startsWith('/algorithm/'),
+                    )}
+                  >
+                    {config.selected.includes('mlfq') && !quantumSweep && (
+                      <>
+                        <Input
+                          label="Queue quantums"
+                          error={
+                            Object.entries(fields)
+                              .filter(([key]) =>
+                                key.startsWith('/algorithm/timeQuantums'),
+                              )
+                              .map(
+                                ([key, message]) =>
+                                  `Queue ${Number(key.split('/')[3]) + 1}: ${message}`,
+                              )
+                              .join(' ') || undefined
+                          }
+                          helpText="Comma-separated simulated ticks, highest to lowest priority."
+                          value={draft.quantums}
+                          onChange={(event) =>
+                            updateCpu('quantums', event.target.value)
+                          }
+                        />
+                        <Input
+                          label="Priority-boost interval"
+                          error={fields['/algorithm/priorityBoostInterval']}
+                          helpText="Simulated ticks between boosts. Leave blank to disable boosts."
+                          value={draft.boost}
+                          onChange={(event) =>
+                            updateCpu('boost', event.target.value)
+                          }
+                        />
+                      </>
+                    )}
+                    {!(sweeping && config.sweep.parameter === 'overhead') && (
+                      <Input
+                        label="Context-switch overhead"
+                        error={fields['/contextSwitchOverhead']}
+                        inputMode="numeric"
+                        helpText="Shared simulated ticks per context switch."
+                        value={draft.overhead}
+                        onChange={(event) =>
+                          updateCpu('overhead', event.target.value)
+                        }
+                      />
+                    )}
+                  </Disclosure>
                 )}
                 {config.inputMode === 'manual' && (
                   <ProcessEditor
@@ -454,7 +480,7 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
                       ` · ${parameters[sweepResult.parameter].label}: ${activeRow.value} ${parameters[sweepResult.parameter].unit}`}
                   </p>
                 )}
-                {comparison.progress && (
+                {comparison.status === 'running' && comparison.progress && (
                   <p aria-label="Execution progress">
                     {comparison.progress.phase === 'preprocessing'
                       ? `Preprocessing: ${comparison.progress.preprocessed} of ${comparison.progress.total} input entries prepared.`
@@ -463,10 +489,11 @@ export function ExperimentScreen({ restored }: { restored?: SavedRecord }) {
                         : `${comparison.progress.completed} of ${comparison.progress.total} ${cpu ? 'processes' : 'references'} completed.`}
                   </p>
                 )}
-                <p className="text-label text-secondary">
-                  Counts indicate completed items, not remaining wall-clock time
-                  or a percentage of computational work.
-                </p>
+                {comparison.status === 'running' && (
+                  <p className="text-label text-secondary">
+                    Counts show completed items, not remaining time.
+                  </p>
+                )}
               </>
             )}
           </div>

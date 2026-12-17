@@ -1,3 +1,4 @@
+import { Disclosure } from '../components/disclosure';
 import { formatMetric } from '../components/metric-format';
 import type {
   CpuEvent,
@@ -114,14 +115,7 @@ export function CpuExplanations({
       className="space-y-4 max-w-prose break-words"
     >
       <h2 className="text-xl font-semibold">Scheduling explanations</h2>
-      <div className="space-y-2">
-        <h3 className="font-semibold">Algorithm rules</h3>
-        <p>{algorithmOverview(run.configuration.algorithm)}</p>
-        <p className="text-label text-secondary">
-          These configured rules describe this simulation. Real operating
-          systems may use different scheduling rules.
-        </p>
-      </div>
+
       <div className="space-y-2">
         <h3 className="font-semibold">
           {!available
@@ -165,6 +159,16 @@ export function CpuExplanations({
           </p>
         )}
       </div>
+      <Disclosure title="Algorithm rules">
+        {' '}
+        <div className="space-y-2">
+          <p>{algorithmOverview(run.configuration.algorithm)}</p>
+          <p className="text-label text-secondary">
+            These configured rules describe this simulation. Real operating
+            systems may use different scheduling rules.
+          </p>
+        </div>
+      </Disclosure>
     </section>
   );
 }

@@ -46,12 +46,18 @@ export function MemoryPlaybackControls({
       </p>
       <div className="playback-actions flex flex-wrap gap-3">
         {runForm && (
-          <Button type="submit" form={runForm} disabled={runBusy}>
+          <Button
+            appearance={available ? 'secondary' : 'primary'}
+            type="submit"
+            form={runForm}
+            disabled={runBusy}
+          >
             <Icon name="play" size={14} />
             Run simulation
           </Button>
         )}
         <Button
+          appearance="secondary"
           disabled={!count || (!playing && boundary === count)}
           onClick={playing ? pause : play}
         >
@@ -70,7 +76,7 @@ export function MemoryPlaybackControls({
           Previous reference
         </Button>
         <Button
-          appearance="secondary"
+          appearance={available ? 'primary' : 'secondary'}
           disabled={!count || boundary === count}
           onClick={() => step(1)}
         >
@@ -81,7 +87,7 @@ export function MemoryPlaybackControls({
         <Select
           label="Playback speed"
           value={speed}
-          helpText="Changes the presentation delay between recorded references."
+          helpText="1× plays one reference every 1.5 seconds."
           onChange={(event) => {
             const selected = playbackSpeeds.find(
               (speed) => String(speed) === event.target.value,

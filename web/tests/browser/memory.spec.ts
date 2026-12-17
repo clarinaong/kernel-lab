@@ -1,3 +1,4 @@
+import { revealLabDetails } from './disclosures';
 import { navigateTo } from './navigation';
 import { engineReference } from './engine-reference';
 import { expect, test } from '@playwright/test';
@@ -40,6 +41,7 @@ for (const theme of ['light', 'dark']) {
       const run = page.getByRole('button', { name: 'Run simulation' });
       await run.focus();
       await page.keyboard.press('Enter');
+      await revealLabDetails(page, true);
       const results = page.getByRole('region', {
         name: 'Completed-run results',
       });
@@ -164,6 +166,7 @@ for (const theme of ['light', 'dark']) {
       await expect(results).toHaveCount(0);
       await expect(inspection).toHaveCount(0);
       await run.click();
+      await revealLabDetails(page, true);
       await expect(references).toHaveAttribute('aria-invalid', 'true');
       await expect(page.getByRole('alert')).toContainText(
         'Check the marked fields',
@@ -172,6 +175,7 @@ for (const theme of ['light', 'dark']) {
       await references.fill('');
       await frames.fill('0');
       await run.click();
+      await revealLabDetails(page, true);
       await expect(frames).toHaveAccessibleDescription(
         'Enter a frame count greater than zero.',
       );
@@ -181,6 +185,7 @@ for (const theme of ['light', 'dark']) {
       });
       await frames.fill('3');
       await run.click();
+      await revealLabDetails(page, true);
       await expect(results).toBeVisible();
       for (const label of [
         'References',
@@ -220,6 +225,7 @@ for (const theme of ['light', 'dark']) {
       await references.fill('0\n1, 0');
       await algorithm.selectOption('clock');
       await run.click();
+      await revealLabDetails(page, true);
       await expect(table.getByRole('rowheader')).toHaveText(['0', '1']);
       await expect(table.getByRole('cell')).toHaveText(['0', '1']);
       await expect(inspectedFrames.getByRole('listitem')).toHaveCount(12);
@@ -281,6 +287,7 @@ for (const theme of ['light', 'dark']) {
       await page.getByLabel('Replacement algorithm').selectOption('clock');
       const run = page.getByRole('button', { name: 'Run simulation' });
       await run.click();
+      await revealLabDetails(page, true);
       const inspection = page.getByRole('region', {
         name: 'Frame inspection',
         exact: true,
@@ -375,6 +382,7 @@ for (const theme of ['light', 'dark']) {
         .getByLabel('Reference string')
         .fill(Array.from({ length: 13 }, (_, i) => i).join(' '));
       await run.click();
+      await revealLabDetails(page, true);
       await page.getByRole('button', { name: 'Next reference page' }).click();
       await page
         .getByRole('button', {
@@ -421,6 +429,7 @@ test('Clock full scan wraps in recorded order across scan pages in the real trac
   ];
   await page.getByLabel('Reference string').fill(references.join(' '));
   await page.getByRole('button', { name: 'Run simulation' }).click();
+  await revealLabDetails(page, true);
   await page.getByLabel('Reference page', { exact: true }).fill('5');
   await page
     .getByRole('button', { name: 'Go to reference page', exact: true })
@@ -477,6 +486,7 @@ for (const type of ['fifo', 'lru', 'optimal', 'clock'] as const) {
     await page.getByLabel('Replacement algorithm').selectOption(type);
     await page.getByLabel('Reference string').fill(input.references.join(', '));
     await page.getByRole('button', { name: 'Run simulation' }).click();
+    await revealLabDetails(page, true);
     const inspection = page.getByRole('region', {
       name: 'Frame inspection',
       exact: true,

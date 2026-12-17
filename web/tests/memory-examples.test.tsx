@@ -1,3 +1,4 @@
+import { reveal } from './reveal-details';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -68,7 +69,8 @@ function choose(id: MemoryExampleId) {
 }
 function load(id: MemoryExampleId) {
   choose(id);
-  fireEvent.click(button('Load example'));
+  fireEvent.click(button('Apply to inputs'));
+  if (vi.isFakeTimers()) act(() => vi.advanceTimersByTime(16));
 }
 function edit(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -168,17 +170,17 @@ test('preview preserves manual configuration and results and explains replacing 
   render(<MemoryScreen />);
   await run();
   choose('optimal-future-knowledge');
-  expect(status()).toHaveTextContent('Manual configuration.');
+  expect(status()).toHaveTextContent('Using the values in Simulation inputs.');
   expect(screen.getByLabelText('Replacement algorithm')).toHaveValue('fifo');
   expect(
-    screen.getByRole('region', { name: 'Completed-run results' }),
+    reveal(screen.getByRole('region', { name: 'Completed-run results' })),
   ).toBeVisible();
-  expect(screen.getByText(memoryExamples[2].description)).toBeVisible();
+  expect(reveal(screen.getByText(memoryExamples[2].description))).toBeVisible();
   expect(
     screen.getByText(memoryExamples[2].observation, { exact: false }),
   ).toBeVisible();
-  expect(button('Load example')).toHaveAccessibleDescription(
-    /replaces current inputs and clears results/,
+  expect(button('Apply to inputs')).toHaveAccessibleDescription(
+    /Applies this preset to Simulation inputs and clears previous results/,
   );
   expect(worker.execute).toHaveBeenCalledTimes(1);
 });

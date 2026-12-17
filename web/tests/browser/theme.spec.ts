@@ -208,3 +208,18 @@ for (const theme of ['light', 'dark']) {
     });
   }
 }
+
+test('theme selection has a tight keyboard ring and no persistent pointer halo', async ({
+  page,
+}) => {
+  await page.goto('./#/cpu');
+  const select = page.getByLabel('Theme', { exact: true });
+  await select.focus();
+  await select.dispatchEvent('pointerdown');
+  await select.selectOption('dark');
+  await expect(select).toHaveCSS('outline-style', 'none');
+  await select.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(select).toHaveCSS('outline-style', 'solid');
+  await expect(select).toHaveCSS('outline-offset', '1px');
+});

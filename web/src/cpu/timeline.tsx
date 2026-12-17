@@ -222,7 +222,7 @@ export function CpuTimeline({
                         interval.type === 'contextSwitch' ? '4 2' : undefined
                       }
                     />
-                    {width >= label.length * 14 + 16 && (
+                    {width >= label.length * 8 + 8 && (
                       <text
                         x={x + width / 2}
                         y={57}

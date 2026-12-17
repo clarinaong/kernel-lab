@@ -1,3 +1,4 @@
+import { revealLabDetails } from './disclosures';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
@@ -211,6 +212,7 @@ for (const theme of ['light', 'dark']) {
       await page.goto('./#/experiments');
       await page.getByLabel('Theme', { exact: true }).selectOption(theme);
       await page.getByLabel('Workload source').selectOption('generated');
+      await revealLabDetails(page);
       const compare = page.getByRole('button', { name: 'Compare algorithms' });
       const generate = page.getByRole('button', { name: 'Generate workload' });
       await expect(compare).toBeDisabled();
@@ -270,6 +272,7 @@ for (const theme of ['light', 'dark']) {
         path: testInfo.outputPath('generated-cpu.png'),
         fullPage: true,
       });
+      await revealLabDetails(page);
       await page.getByLabel('Context-switch overhead').fill('1');
       await expect(
         page.getByRole('table', {
@@ -278,14 +281,18 @@ for (const theme of ['light', 'dark']) {
         }),
       ).toHaveCount(0);
       await expect(compare).toBeEnabled();
+      await revealLabDetails(page);
       await page.getByLabel('Seed', { exact: true }).fill('43');
       await expect(compare).toBeDisabled();
       await page.getByLabel('Experiment module').selectOption('memory');
       await page.getByLabel('Workload source').selectOption('generated');
+      await revealLabDetails(page);
       await page.getByLabel('Memory pattern').selectOption('localityHeavy');
       await page.getByLabel('Reference count').fill('12');
       await page.getByLabel('Page count', { exact: true }).fill('20');
+      await revealLabDetails(page);
       await page.getByLabel('Working-set size').fill('4');
+      await revealLabDetails(page);
       await page.getByLabel('Phase length', { exact: true }).fill('5');
       await generate.click();
       await expect(
@@ -331,6 +338,7 @@ test('real generator validation errors appear beside controls and empty generati
 }) => {
   await page.goto('./#/experiments');
   await page.getByLabel('Workload source').selectOption('generated');
+  await revealLabDetails(page);
   await page.getByLabel('Process count').fill('10001');
   await page.getByRole('button', { name: 'Generate workload' }).click();
   await expect(page.getByLabel('Process count')).toHaveAttribute(
@@ -349,7 +357,9 @@ test('real generator validation errors appear beside controls and empty generati
   );
   await page.getByLabel('Experiment module').selectOption('memory');
   await page.getByLabel('Workload source').selectOption('generated');
+  await revealLabDetails(page);
   await page.getByLabel('Memory pattern').selectOption('localityHeavy');
+  await revealLabDetails(page);
   await page.getByLabel('Working-set size').fill('65');
   await page.getByRole('button', { name: 'Generate workload' }).click();
   await expect(page.getByLabel('Working-set size')).toHaveAttribute(

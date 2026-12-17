@@ -1,3 +1,4 @@
+import { revealLabDetails } from './disclosures';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import {
@@ -153,7 +154,7 @@ for (const theme of ['light', 'dark']) {
         name: 'Page replacement educational examples',
       });
       const selector = examples.getByLabel('Page replacement example');
-      const load = examples.getByRole('button', { name: 'Load example' });
+      const load = examples.getByRole('button', { name: 'Apply to inputs' });
       const status = examples.getByRole('status', {
         name: 'Example configuration status',
       });
@@ -166,14 +167,14 @@ for (const theme of ['light', 'dark']) {
       });
       const button = (name: string) =>
         page.getByRole('button', { name, exact: true });
-      await expect(examples).toContainText(
-        'synthetic page-reference simulations',
-      );
+      await expect(examples).toContainText('Examples (optional)');
+      await revealLabDetails(page);
       await expect(load).toHaveAccessibleDescription(
-        /replaces current inputs and clears results/,
+        /Applies this preset to Simulation inputs and clears previous results/,
       );
       for (const example of memoryExamples) {
         const configuration = memoryExampleConfigurations[example.id];
+        await revealLabDetails(page);
         await selector.selectOption(example.id);
         await expect(
           examples.getByText(example.description, { exact: true }),
@@ -185,7 +186,7 @@ for (const theme of ['light', 'dark']) {
         await page.keyboard.press('Tab');
         await expect(load).toBeFocused();
         await page.keyboard.press('Enter');
-        await expect(load).toBeFocused();
+        await expect(page.getByLabel('Replacement algorithm')).toBeFocused();
         await expect(status).toHaveText(`Loaded example: ${example.label}.`);
         await expect(results).toHaveCount(0);
         await expect(inspection).toHaveCount(0);
@@ -207,6 +208,7 @@ for (const theme of ['light', 'dark']) {
           fullPage: true,
         });
         await button('Run simulation').click();
+        await revealLabDetails(page, true);
         await expect(results).toBeVisible();
         await expect(page.getByRole('alert')).toHaveCount(0);
         await expect(
@@ -248,6 +250,7 @@ for (const theme of ['light', 'dark']) {
       await expect(status).toHaveText(
         'Modified from example: Belady’s anomaly — 4 frames.',
       );
+      await revealLabDetails(page);
       await load.click();
       await expect(page.getByLabel('Number of page frames')).toHaveValue('4');
       await expect(status).toHaveText(

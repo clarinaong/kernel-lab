@@ -1,6 +1,7 @@
+import { Disclosure } from '../components/disclosure';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import { Input, Select } from '../components/controls';
+import { Button, Input, Select } from '../components/controls';
 import { LearnLayout } from '../components/layouts';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { ValidationWorkerClient } from '../validation/client';
@@ -27,6 +28,7 @@ const policies: { value: Policy; label: string }[] = [
 export function CpuScreen() {
   const [store] = useState(createCpuStore);
   const state = useStore(store);
+  const algorithm = useRef<HTMLSelectElement>(null);
   const worker = useRef<ValidationWorkerClient | null>(null);
   useEffect(() => {
     function visibilityChanged() {
@@ -73,7 +75,15 @@ export function CpuScreen() {
         : `Queue ${Number(index) + 1}: ${message}`;
     });
   return (
-    <div className="mt-6">
+    <div className="mt-6 space-y-6">
+      <CpuExampleControls
+        loadedExampleId={state.loadedExampleId}
+        exampleModified={state.exampleModified}
+        loadExample={(id) => {
+          state.loadExample(id);
+          algorithm.current?.focus();
+        }}
+      />
       <LearnLayout
         configuration={
           <form
@@ -86,7 +96,11 @@ export function CpuScreen() {
               void store.getState().run(execute);
             }}
           >
-            <h2 className="text-xl font-semibold">Configuration</h2>
+            <h2 className="text-xl font-semibold">Simulation inputs</h2>
+            <p className="text-label text-secondary">
+              Run simulation uses these inputs. Edit them directly, or fill them
+              from an optional example.
+            </p>
 
             {state.error && (
               <ErrorState
@@ -107,6 +121,7 @@ export function CpuScreen() {
             </div>
             <div className="space-y-4">
               <Select
+                ref={algorithm}
                 label="Scheduling algorithm"
                 value={draft.policy}
                 onChange={(event) => {
@@ -132,63 +147,77 @@ export function CpuScreen() {
                   onChange={(event) => update('quantum', event.target.value)}
                 />
               )}
-              {draft.policy === 'mlfq' && (
-                <>
-                  <Input
-                    label="Queue quantums"
-                    helpText="Comma-separated simulated ticks, highest to lowest priority."
-                    value={draft.quantums}
-                    error={[...new Set(queueErrors)].join(' ') || undefined}
-                    onChange={(event) => update('quantums', event.target.value)}
-                  />
-                  <Input
-                    label="Priority-boost interval"
-                    inputMode="numeric"
-                    helpText="Simulated ticks between boosts. Leave blank to disable boosts."
-                    value={draft.boost}
-                    error={fields['/algorithm/priorityBoostInterval']}
-                    onChange={(event) => update('boost', event.target.value)}
-                  />
-                </>
-              )}
-              <Input
-                label="Context-switch overhead"
-                inputMode="numeric"
-                helpText="Simulated ticks per context switch."
-                value={draft.overhead}
-                error={fields['/contextSwitchOverhead']}
-                onChange={(event) => update('overhead', event.target.value)}
-              />
+              <Disclosure
+                title={`Advanced settings · overhead ${draft.overhead || 'unset'} ticks${draft.policy === 'mlfq' ? ' · MLFQ tuning' : ''}`}
+                attention={
+                  fields['/contextSwitchOverhead'] ||
+                  queueErrors.length ||
+                  fields['/algorithm/priorityBoostInterval']
+                    ? fields
+                    : false
+                }
+              >
+                {draft.policy === 'mlfq' && (
+                  <>
+                    <Input
+                      label="Queue quantums"
+                      helpText="Comma-separated simulated ticks, highest to lowest priority."
+                      value={draft.quantums}
+                      error={[...new Set(queueErrors)].join(' ') || undefined}
+                      onChange={(event) =>
+                        update('quantums', event.target.value)
+                      }
+                    />
+                    <Input
+                      label="Priority-boost interval"
+                      inputMode="numeric"
+                      helpText="Simulated ticks between boosts. Leave blank to disable boosts."
+                      value={draft.boost}
+                      error={fields['/algorithm/priorityBoostInterval']}
+                      onChange={(event) => update('boost', event.target.value)}
+                    />
+                  </>
+                )}
+                <Input
+                  label="Context-switch overhead"
+                  inputMode="numeric"
+                  helpText="Simulated ticks per context switch."
+                  value={draft.overhead}
+                  error={fields['/contextSwitchOverhead']}
+                  onChange={(event) => update('overhead', event.target.value)}
+                />
+              </Disclosure>
             </div>
             <ProcessEditor
               processes={draft.processes}
               fields={fields}
               onChange={(processes) => update('processes', processes)}
             />
-            <CpuExampleControls
-              loadedExampleId={state.loadedExampleId}
-              exampleModified={state.exampleModified}
-              loadExample={state.loadExample}
-            />
+            <Button type="submit" disabled={state.status === 'running'}>
+              Run simulation
+            </Button>
           </form>
         }
         visualization={
-          <CpuTimeline
-            run={state.completed}
-            inspectedTime={
-              inspectionAvailability(state.completed) === 'ready'
-                ? state.boundary === 0
-                  ? 0
-                  : state.completed?.result.trace?.events[state.boundary - 1]
-                      ?.time
-                : undefined
-            }
-          />
+          <>
+            <CpuTimeline
+              run={state.completed}
+              inspectedTime={
+                inspectionAvailability(state.completed) === 'ready'
+                  ? state.playbackTime
+                  : undefined
+              }
+            />
+            {state.completed && (
+              <CpuExplanations
+                run={state.completed}
+                boundary={state.boundary}
+              />
+            )}
+          </>
         }
         playback={
           <CpuEventControls
-            runForm="cpu-configuration"
-            runBusy={state.status === 'running'}
             run={state.completed}
             boundary={state.boundary}
             step={state.step}
@@ -204,10 +233,18 @@ export function CpuScreen() {
         explanation={
           state.completed && (
             <div className="space-y-6">
-              <CpuExplanations
-                run={state.completed}
-                boundary={state.boundary}
-              />
+              {state.playbackTime >
+                (state.completed.result.trace?.events[state.boundary - 1]
+                  ?.time ?? 0) && (
+                <p className="text-label text-secondary">
+                  The timeline is at tick {state.playbackTime}. Details below
+                  show{' '}
+                  {state.boundary === 0
+                    ? 'the initial state'
+                    : 'the last recorded event'}
+                  .
+                </p>
+              )}
               <CpuInspectionPanel
                 run={state.completed}
                 boundary={state.boundary}
@@ -218,7 +255,17 @@ export function CpuScreen() {
         }
         metrics={
           state.completed ? (
-            <CpuResults run={state.completed} />
+            <div className="space-y-3">
+              <p aria-label="Completed run summary" className="text-secondary">
+                Completed run ·{' '}
+                {state.completed.result.aggregates.completedProcesses} processes
+                · {state.completed.result.aggregates.totalDuration} simulated
+                ticks.
+              </p>
+              <Disclosure title="Detailed run metrics">
+                <CpuResults run={state.completed} />
+              </Disclosure>
+            </div>
           ) : (
             <EmptyState
               heading={

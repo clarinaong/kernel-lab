@@ -1,3 +1,4 @@
+import { reveal } from './reveal-details';
 import { sample } from './fixtures/cpu-run';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -236,7 +237,7 @@ test('runs through the worker in trace mode, displays metrics in input order, an
   clients[0].executeCpu.mockResolvedValue(completed);
   await act(async () => run());
   expect(
-    screen.getByRole('heading', { name: 'Completed-run metrics' }),
+    reveal(screen.getByRole('heading', { name: 'Completed-run metrics' })),
   ).toBeVisible();
   expect(screen.getByRole('status', { name: '' })).toHaveTextContent(
     'Simulation complete. Results are available below.',
@@ -408,7 +409,9 @@ test('submits an empty workload and displays missing latency values according to
     { processes: [], algorithm: { type: 'fcfs' }, contextSwitchOverhead: 0 },
     { outputMode: 'trace' },
   );
-  expect(screen.getByText('No processes were submitted.')).toBeVisible();
+  expect(
+    reveal(screen.getByText('No processes were submitted.')),
+  ).toBeVisible();
   expect(screen.getAllByText('Not available')).toHaveLength(9);
 });
 

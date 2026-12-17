@@ -1,3 +1,4 @@
+import { revealLabDetails } from './disclosures';
 import { navigateTo } from './navigation';
 import { expect, test } from '@playwright/test';
 
@@ -95,6 +96,7 @@ for (const module of ['cpu', 'memory'] as const) {
       });
       await expect(run).toBeEnabled();
       await run.click();
+      await revealLabDetails(page, true);
       await expect(results).toBeVisible();
       const metric = module === 'cpu' ? 'Busy time' : 'References';
       await expect(
@@ -123,6 +125,7 @@ for (const module of ['cpu', 'memory'] as const) {
     await page
       .getByRole('button', { name: 'Run simulation', exact: true })
       .click();
+    await revealLabDetails(page, true);
     await expect(
       page.getByRole('button', { name: 'Play', exact: true }),
     ).toBeEnabled();
@@ -133,8 +136,8 @@ for (const module of ['cpu', 'memory'] as const) {
         : page.getByRole('button', { name: 'Inspect initial state' });
     await page.getByLabel('Playback speed').selectOption('4');
     await page.getByRole('button', { name: 'Play', exact: true }).click();
-    await page.clock.runFor(125);
-    if (module === 'cpu') await expect(boundary).toHaveValue('1');
+    await page.clock.runFor(module === 'cpu' ? 250 : 375);
+    if (module === 'cpu') await expect(boundary).toHaveValue('3');
     else
       await expect(
         page.getByRole('button', {
@@ -143,8 +146,8 @@ for (const module of ['cpu', 'memory'] as const) {
         }),
       ).toHaveAttribute('aria-pressed', 'true');
     await page.getByLabel('Playback speed').selectOption('0.5');
-    await page.clock.runFor(999);
-    if (module === 'cpu') await expect(boundary).toHaveValue('1');
+    await page.clock.runFor(module === 'cpu' ? 1999 : 2997);
+    if (module === 'cpu') await expect(boundary).toHaveValue('3');
     else
       await expect(
         page.getByRole('button', {
@@ -152,8 +155,8 @@ for (const module of ['cpu', 'memory'] as const) {
           exact: true,
         }),
       ).toHaveAttribute('aria-pressed', 'true');
-    await page.clock.runFor(1);
-    if (module === 'cpu') await expect(boundary).toHaveValue('2');
+    await page.clock.runFor(module === 'cpu' ? 1 : 3);
+    if (module === 'cpu') await expect(boundary).toHaveValue('4');
     else
       await expect(
         page.getByRole('button', {
@@ -161,10 +164,11 @@ for (const module of ['cpu', 'memory'] as const) {
           exact: true,
         }),
       ).toHaveAttribute('aria-pressed', 'true');
-    if (module === 'cpu')
+    if (module === 'cpu') {
+      await revealLabDetails(page);
       await page.getByLabel('Context-switch overhead').fill('1');
-    else await page.getByLabel('Number of page frames').fill('4');
-    await page.clock.runFor(3000);
+    } else await page.getByLabel('Number of page frames').fill('4');
+    await page.clock.runFor(9000);
     await expect(
       page.getByRole('button', { name: 'Play', exact: true }),
     ).toBeDisabled();

@@ -43,12 +43,18 @@ export function CpuEventControls({
       </p>
       <div className="playback-actions flex flex-wrap gap-3">
         {runForm && (
-          <Button type="submit" form={runForm} disabled={runBusy}>
+          <Button
+            appearance={available ? 'secondary' : 'primary'}
+            type="submit"
+            form={runForm}
+            disabled={runBusy}
+          >
             <Icon name="play" size={14} />
             Run simulation
           </Button>
         )}
         <Button
+          appearance="secondary"
           disabled={!count || (!playing && boundary === count)}
           onClick={playing ? pause : play}
         >
@@ -67,7 +73,7 @@ export function CpuEventControls({
           Previous event
         </Button>
         <Button
-          appearance="secondary"
+          appearance={available ? 'primary' : 'secondary'}
           disabled={!count || boundary === count}
           onClick={() => step(1)}
         >
@@ -78,7 +84,7 @@ export function CpuEventControls({
         <Select
           label="Playback speed"
           value={speed}
-          helpText="Changes event playback speed, not simulated CPU time."
+          helpText="1× advances one simulated tick per second. Next event steps through individual decisions."
           onChange={(event) => {
             const selected = playbackSpeeds.find(
               (speed) => String(speed) === event.target.value,

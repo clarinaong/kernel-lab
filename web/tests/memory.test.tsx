@@ -1,3 +1,4 @@
+import { reveal } from './reveal-details';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -184,7 +185,9 @@ test('executes trace mode, displays Rust metrics and occupied frames, and invali
     },
     { outputMode: 'trace' },
   );
-  const results = screen.getByRole('region', { name: 'Completed-run results' });
+  const results = reveal(
+    screen.getByRole('region', { name: 'Completed-run results' }),
+  );
   expect(results).toHaveTextContent('28.57%');
   expect(results).toHaveTextContent('71.43%');
   expect(
@@ -359,7 +362,9 @@ test('inspection shares one cursor, never executes on selection, resets on rerun
   await act(async () => run());
   clients[0].executeMemory.mockResolvedValue(traced);
   await act(async () => run());
-  const results = screen.getByRole('region', { name: 'Completed-run results' });
+  const results = reveal(
+    screen.getByRole('region', { name: 'Completed-run results' }),
+  );
   const final = results.textContent;
   for (const name of [
     'Reference 6, page 5: Fault',

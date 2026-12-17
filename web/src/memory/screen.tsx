@@ -1,6 +1,7 @@
+import { Disclosure } from '../components/disclosure';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import { Input, Select, Textarea } from '../components/controls';
+import { Button, Input, Select, Textarea } from '../components/controls';
 import { LearnLayout } from '../components/layouts';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { ValidationWorkerClient } from '../validation/client';
@@ -16,6 +17,7 @@ import { MemoryInspection } from './inspection';
 export function MemoryScreen() {
   const [store] = useState(createMemoryStore);
   const state = useStore(store);
+  const algorithm = useRef<HTMLSelectElement>(null);
   const worker = useRef<ValidationWorkerClient | null>(null);
   useEffect(() => {
     function visibilityChanged() {
@@ -50,7 +52,15 @@ export function MemoryScreen() {
         ? 'Simulation complete. Results are available below.'
         : '';
   return (
-    <div className="mt-6">
+    <div className="mt-6 space-y-6">
+      <MemoryExampleControls
+        loadedExampleId={state.loadedExampleId}
+        exampleModified={state.exampleModified}
+        loadExample={(id) => {
+          state.loadExample(id);
+          algorithm.current?.focus();
+        }}
+      />
       <LearnLayout
         configuration={
           <form
@@ -63,7 +73,11 @@ export function MemoryScreen() {
               void store.getState().run(execute);
             }}
           >
-            <h2 className="text-xl font-semibold">Configuration</h2>
+            <h2 className="text-xl font-semibold">Simulation inputs</h2>
+            <p className="text-label text-secondary">
+              Run simulation uses these inputs. Edit them directly, or fill them
+              from an optional example.
+            </p>
 
             {state.error && (
               <ErrorState
@@ -84,6 +98,7 @@ export function MemoryScreen() {
               <LoadingState label={runStatus} />
             </div>
             <Select
+              ref={algorithm}
               label="Replacement algorithm"
               value={state.draft.policy}
               onChange={(event) => {
@@ -114,11 +129,9 @@ export function MemoryScreen() {
               error={state.fields['/references']}
               onChange={(event) => update('references', event.target.value)}
             />
-            <MemoryExampleControls
-              loadedExampleId={state.loadedExampleId}
-              exampleModified={state.exampleModified}
-              loadExample={state.loadExample}
-            />
+            <Button type="submit" disabled={state.status === 'running'}>
+              Run simulation
+            </Button>
           </form>
         }
         visualization={
@@ -128,13 +141,7 @@ export function MemoryScreen() {
             onSelect={state.selectReference}
           />
         }
-        playback={
-          <MemoryPlaybackControls
-            {...state}
-            runForm="memory-configuration"
-            runBusy={state.status === 'running'}
-          />
-        }
+        playback={<MemoryPlaybackControls {...state} />}
         explanation={
           <p className="max-w-prose text-secondary">
             Optimal uses future knowledge of the reference string. It is a
@@ -143,7 +150,15 @@ export function MemoryScreen() {
         }
         metrics={
           state.completed ? (
-            <MemoryResults run={state.completed} />
+            <div className="space-y-3">
+              <p aria-label="Completed run summary" className="text-secondary">
+                Completed run · {state.completed.result.metrics.faults} faults ·{' '}
+                {state.completed.result.metrics.hits} hits.
+              </p>
+              <Disclosure title="Detailed run metrics">
+                <MemoryResults run={state.completed} />
+              </Disclosure>
+            </div>
           ) : (
             <EmptyState
               heading={

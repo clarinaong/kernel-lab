@@ -1,3 +1,4 @@
+import { reveal } from './reveal-details';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -539,6 +540,7 @@ test('CPU controls expose every preset and only show range fields for uniform ge
     expect(
       screen.queryByLabelText('Maximum arrival time'),
     ).not.toBeInTheDocument();
+    reveal(screen.getByLabelText('Seed'));
     expect(screen.getByLabelText('Seed')).toBeVisible();
     expect(screen.getByLabelText('Process count')).toBeVisible();
   }

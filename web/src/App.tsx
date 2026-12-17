@@ -65,6 +65,22 @@ function currentRoute() {
   return route === '/about' ? '/docs' : route;
 }
 export default function App() {
+  useEffect(() => {
+    const pointer = () => {
+      document.documentElement.dataset.inputMethod = 'pointer';
+    };
+    const keyboard = (event: KeyboardEvent) => {
+      if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key))
+        document.documentElement.dataset.inputMethod = 'keyboard';
+    };
+    document.addEventListener('pointerdown', pointer, true);
+    document.addEventListener('keydown', keyboard, true);
+    return () => {
+      document.removeEventListener('pointerdown', pointer, true);
+      document.removeEventListener('keydown', keyboard, true);
+      delete document.documentElement.dataset.inputMethod;
+    };
+  }, []);
   const [theme, setTheme] = useState(window.kernelLabTheme.read);
   useLayoutEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');

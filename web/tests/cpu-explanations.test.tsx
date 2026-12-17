@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, test } from 'vitest';
 import { CpuExplanations } from '../src/cpu/explanations';
 import type {
@@ -63,6 +63,7 @@ test.each([
     const run = sample();
     run.configuration.algorithm = algorithm;
     render(<CpuExplanations run={run} boundary={0} />);
+    fireEvent.click(screen.getByText('Algorithm rules', { exact: true }));
     expect(screen.getByRole('region')).toHaveTextContent(expected);
     expect(
       screen.getByText(/Real operating systems may use different/),
@@ -81,6 +82,7 @@ test('initial and empty states, disabled boosts, and unavailable history are exp
   expect(
     screen.getByText(/No trace events have been applied yet/),
   ).toBeVisible();
+  fireEvent.click(screen.getByText('Algorithm rules', { exact: true }));
   expect(screen.getByText(/Periodic boosts are disabled/)).toBeVisible();
   run.configuration.processes = [];
   rerender(<CpuExplanations run={run} boundary={0} />);

@@ -1,3 +1,4 @@
+import { revealLabDetails } from './disclosures';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 function clientEntry(baseURL: string) {
@@ -23,6 +24,7 @@ for (const theme of ['light', 'dark']) {
     await page.getByLabel('Theme', { exact: true }).selectOption(theme);
     await page.getByLabel('Experiment module').selectOption('memory');
     await page.getByLabel('Workload source').selectOption('generated');
+    await revealLabDetails(page);
     await page.getByLabel('Reference count').fill('40000');
     await page.getByRole('button', { name: 'Generate workload' }).click();
     const compare = page.getByRole('button', { name: 'Compare algorithms' });
@@ -169,6 +171,7 @@ test('CPU reports real completed-process counts and configuration edits stop obs
 }) => {
   await page.goto('./#/experiments');
   await page.getByLabel('Workload source').selectOption('generated');
+  await revealLabDetails(page);
   await page.getByLabel('Process count').fill('10000');
   await page.getByRole('button', { name: 'Generate workload' }).click();
   await expect(
@@ -178,6 +181,7 @@ test('CPU reports real completed-process counts and configuration edits stop obs
   await expect(page.getByLabel('Execution progress')).toContainText(
     /processes completed/,
   );
+  await revealLabDetails(page);
   await page.getByLabel('Context-switch overhead').fill('1');
   await expect(
     page.getByRole('table', { name: 'CPU algorithm comparison', exact: true }),

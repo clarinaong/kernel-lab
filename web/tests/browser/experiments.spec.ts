@@ -1,3 +1,4 @@
+import { revealLabDetails } from './disclosures';
 import { expect, test } from '@playwright/test';
 
 for (const theme of ['light', 'dark']) {
@@ -18,7 +19,9 @@ for (const theme of ['light', 'dark']) {
       const module = page.getByLabel('Experiment module');
       await module.focus();
       await page.keyboard.press('Tab');
-      await expect(page.getByLabel('Experiment type')).toBeFocused();
+      await expect(
+        page.getByText('Parameter sweeps', { exact: true }),
+      ).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(page.getByLabel('Workload source')).toBeFocused();
       await page.keyboard.press('Tab');
@@ -135,6 +138,7 @@ for (const theme of ['light', 'dark']) {
       });
       await module.selectOption('cpu');
       await expect(table).toBeVisible();
+      await revealLabDetails(page);
       await page.getByLabel('Context-switch overhead').fill('1');
       await expect(table).toHaveCount(0);
       expect(wasm).toEqual([200]);

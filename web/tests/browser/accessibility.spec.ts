@@ -1,3 +1,4 @@
+import { revealLabDetails } from './disclosures';
 import { navigateTo } from './navigation';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -226,6 +227,7 @@ test('comparison validation identifies CPU and memory fields', async ({
     name: 'Compare algorithms',
     exact: true,
   });
+  await revealLabDetails(page);
   const overhead = page.getByLabel('Context-switch overhead', { exact: true });
   await overhead.fill('bad');
   await run.click();
@@ -335,8 +337,10 @@ test('sweep progress, cancellation and completed charts remain accessible', asyn
   await page.goto('./#/experiments');
   await page.getByLabel('Theme', { exact: true }).selectOption('dark');
   await page.getByLabel('Experiment module').selectOption('memory');
+  await revealLabDetails(page);
   await page.getByLabel('Experiment type').selectOption('sweep');
   await page.getByLabel('Workload source').selectOption('generated');
+  await revealLabDetails(page);
   await page.getByLabel('Reference count', { exact: true }).fill('40000');
   await page
     .getByRole('button', { name: 'Generate workload', exact: true })

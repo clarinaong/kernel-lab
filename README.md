@@ -15,12 +15,20 @@ policy settings such as time slices and optional MLFQ priority boosts.
 string and frame count to inspect hits, faults, evictions, and frame contents.
 Optimal uses future references as an offline baseline.
 
-In **Learn Mode**, start with an educational example or edit the configuration,
-then choose **Run simulation**. Step backward or forward, jump to a recorded
+In **Learn Mode**, edit **Simulation inputs** directly. To start from a preset, open
+**Examples (optional)** and choose **Apply to inputs** to fill that same editor. Choose **Run simulation**, then **Next event** or **Next
+reference** to begin stepping. Advanced settings hold switching overhead and MLFQ
+tuning. Step backward or forward, jump to a recorded
 boundary, or play the trace at an adjustable speed. The CPU timeline, queues,
 process states, and explanations follow engine events; memory inspection follows
 recorded page accesses, including Clock's hand and reference bits. Completed-run
-metrics always describe the full run, regardless of the inspected position.
+totals stay visible; additional metrics are available under **Detailed run metrics**
+and always describe the full
+run, regardless of the inspected position. **Process state details** reveals the
+CPU state table. At 1× speed, CPU playback advances one simulated tick per second, applying all
+recorded events reached by that time. Next event still inspects individual
+decisions, including those at the same tick. Memory playback advances one
+reference every 1.5 seconds.
 
 ![CPU Learn Mode showing the FCFS timeline, event selection, ready queue, and process states](docs/images/cpu-learn-inspection.png)
 
@@ -33,8 +41,9 @@ and presets for batch, mixed-length, short-job-heavy, long-job-heavy, and bursty
 arrivals. Memory generators offer uniform, sequential, repeated, and locality-heavy
 patterns. Generate once, then compare the materialized input.
 
-Parameter sweeps vary context-switch overhead, Round Robin quantum, or frame count
-and plot the available results. Failed or cancelled jobs remain visible rather
+Open **Parameter sweeps** to vary context-switch overhead, Round Robin quantum, or frame count
+and plot the available results. Generator tuning is available under **Advanced
+generator settings**. Failed or cancelled jobs remain visible rather
 than becoming zero-valued measurements. Save finished or incomplete terminal
 experiments locally, reopen their captured inputs and results, or download JSON
 and CSV. JSON includes the exact workload and settings; CSV contains one row per
