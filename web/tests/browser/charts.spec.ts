@@ -209,7 +209,7 @@ for (const theme of ['light', 'dark']) {
       });
       for (const ratio of contrast) expect(ratio).toBeGreaterThanOrEqual(3);
       await page.screenshot({
-        path: `/private/tmp/kernellab-charts-${theme}-${width}.png`,
+        path: test.info().outputPath(`kernellab-charts-${theme}-${width}.png`),
         fullPage: true,
       });
       expect(errors).toEqual([]);

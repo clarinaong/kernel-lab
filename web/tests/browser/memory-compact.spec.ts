@@ -54,7 +54,9 @@ for (const theme of ['light', 'dark']) {
       }
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({
-        path: `/private/tmp/kernellab-compact-${theme}-${width}-${enlarged}.png`,
+        path: test
+          .info()
+          .outputPath(`kernellab-compact-${theme}-${width}-${enlarged}.png`),
         fullPage: true,
       });
     });
@@ -103,7 +105,7 @@ for (const width of [1366, 375]) {
       page.getByRole('button', { name: 'Next frame page', exact: true }),
     ).toHaveCount(0);
     await page.screenshot({
-      path: `/private/tmp/kernellab-many-frames-${width}.png`,
+      path: test.info().outputPath(`kernellab-many-frames-${width}.png`),
       fullPage: true,
     });
     expect(

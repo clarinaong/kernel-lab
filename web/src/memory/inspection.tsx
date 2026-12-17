@@ -265,10 +265,11 @@ function Inspection({
                     onClick={() => onSelect(reference.referenceIndex)}
                   >
                     <span className="memory-reference-index">
-                      #{count(reference.referenceIndex)}
+                      Reference {count(reference.referenceIndex)}{' '}
                     </span>
                     <span className="memory-reference-page numeric-data">
-                      {count(reference.page)}
+                      <span className="memory-reference-index">page </span>
+                      {count(reference.page)}{' '}
                     </span>
                     <span className="block text-label">
                       {reference.outcome === 'hit' ? 'Hit' : 'Fault'}

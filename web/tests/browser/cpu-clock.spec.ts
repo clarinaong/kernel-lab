@@ -79,7 +79,7 @@ for (const theme of ['light', 'dark']) {
         page.getByText('Inspected time: 0 simulated ticks', { exact: true }),
       ).toBeVisible();
       await chart.screenshot({
-        path: `/private/tmp/kernellab-clock-${theme}-${width}.png`,
+        path: test.info().outputPath(`kernellab-clock-${theme}-${width}.png`),
       });
     });
   }

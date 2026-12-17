@@ -204,7 +204,11 @@ for (const theme of ['light', 'dark']) {
           configuration.references.join(', '),
         );
         await page.screenshot({
-          path: `/private/tmp/kernellab-memory-example-${example.id}-${theme}-${width}.png`,
+          path: test
+            .info()
+            .outputPath(
+              `kernellab-memory-example-${example.id}-${theme}-${width}.png`,
+            ),
           fullPage: true,
         });
         await button('Run simulation').click();

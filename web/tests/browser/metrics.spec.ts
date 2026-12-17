@@ -123,7 +123,7 @@ for (const theme of ['light', 'dark']) {
         ),
       ).toBe(true);
       await page.screenshot({
-        path: `/private/tmp/kernellab-metrics-${theme}-${width}.png`,
+        path: test.info().outputPath(`kernellab-metrics-${theme}-${width}.png`),
         fullPage: true,
       });
     });

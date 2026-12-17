@@ -590,3 +590,15 @@ test('very large reference traces retain bounded navigation', () => {
     screen.getByRole('button', { name: 'Next reference page' }),
   ).toBeDisabled();
 });
+
+test('reference tiles show the same reference, page and outcome as their accessible names', () => {
+  render(<Harness run={fixture()} />);
+  const strip = screen.getByRole('list', { name: 'Reference strip' });
+  for (const tile of within(strip).getAllByRole('button')) {
+    const visibleLabel = tile.textContent!.replace(/\s+/g, ' ').trim();
+    const accessibleLabel = tile
+      .getAttribute('aria-label')!
+      .replace(/[,:]/g, '');
+    expect(visibleLabel).toBe(accessibleLabel);
+  }
+});

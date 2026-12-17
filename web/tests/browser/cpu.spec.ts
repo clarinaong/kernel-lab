@@ -183,10 +183,14 @@ for (const theme of ['light', 'dark']) {
       );
       await expect(explanations).not.toHaveAttribute('aria-live');
       await explanations.screenshot({
-        path: `/private/tmp/kernellab-explanations-${theme}-${width}.png`,
+        path: test
+          .info()
+          .outputPath(`kernellab-explanations-${theme}-${width}.png`),
       });
       await inspector.screenshot({
-        path: `/private/tmp/kernellab-inspection-${theme}-${width}.png`,
+        path: test
+          .info()
+          .outputPath(`kernellab-inspection-${theme}-${width}.png`),
       });
       await boundary.selectOption('0');
       expect(workers).toHaveLength(1);
@@ -204,7 +208,7 @@ for (const theme of ['light', 'dark']) {
         );
       });
       await page.screenshot({
-        path: `/private/tmp/kernellab-cpu-${theme}-${width}.png`,
+        path: test.info().outputPath(`kernellab-cpu-${theme}-${width}.png`),
         fullPage: true,
       });
       await boundary.selectOption('3');
@@ -366,7 +370,9 @@ for (const scenario of [
             ),
           ).toBe(true);
           await timeline.screenshot({
-            path: `/private/tmp/kernellab-timeline-patterns-${theme}-${width}.png`,
+            path: test
+              .info()
+              .outputPath(`kernellab-timeline-patterns-${theme}-${width}.png`),
           });
         }
       }
@@ -589,7 +595,9 @@ test('steps through every SRTF event using one cursor, including preemption and 
       await page.keyboard.press('Enter');
       await expect(next).toBeFocused();
       await page.locator('.module-visualization').screenshot({
-        path: `/private/tmp/kernellab-stepping-${theme}-${width}.png`,
+        path: test
+          .info()
+          .outputPath(`kernellab-stepping-${theme}-${width}.png`),
       });
       expect(
         await page.evaluate(
@@ -667,7 +675,9 @@ for (const theme of ['light', 'dark']) {
       await page.keyboard.press('Enter');
       await expect(pause).toBeFocused();
       await page.locator('.module-visualization').screenshot({
-        path: `/private/tmp/kernellab-playback-${theme}-${width}.png`,
+        path: test
+          .info()
+          .outputPath(`kernellab-playback-${theme}-${width}.png`),
       });
       await page.keyboard.press('Space');
       await expect(play).toBeFocused();
@@ -690,7 +700,7 @@ for (const theme of ['light', 'dark']) {
       await expect(play).toBeFocused();
       await speed.focus();
       await page.locator('.module-visualization').screenshot({
-        path: `/private/tmp/kernellab-speed-${theme}-${width}.png`,
+        path: test.info().outputPath(`kernellab-speed-${theme}-${width}.png`),
       });
 
       expect(

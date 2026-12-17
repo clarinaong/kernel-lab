@@ -154,7 +154,9 @@ for (const theme of ['light', 'dark']) {
         );
       });
       await page.screenshot({
-        path: `/private/tmp/kernellab-memory-inspection-${theme}-${width}.png`,
+        path: test
+          .info()
+          .outputPath(`kernellab-memory-inspection-${theme}-${width}.png`),
         fullPage: true,
       });
       expect(
@@ -180,7 +182,9 @@ for (const theme of ['light', 'dark']) {
         'Enter a frame count greater than zero.',
       );
       await page.screenshot({
-        path: `/private/tmp/kernellab-memory-error-${theme}-${width}.png`,
+        path: test
+          .info()
+          .outputPath(`kernellab-memory-error-${theme}-${width}.png`),
         fullPage: true,
       });
       await frames.fill('3');
@@ -210,7 +214,9 @@ for (const theme of ['light', 'dark']) {
         ),
       ).toBeVisible();
       await page.screenshot({
-        path: `/private/tmp/kernellab-memory-empty-${theme}-${width}.png`,
+        path: test
+          .info()
+          .outputPath(`kernellab-memory-empty-${theme}-${width}.png`),
         fullPage: true,
       });
       await expect(
@@ -346,7 +352,7 @@ for (const theme of ['light', 'dark']) {
         );
       });
       await page.screenshot({
-        path: `/private/tmp/kernellab-clock-${theme}-${width}.png`,
+        path: test.info().outputPath(`kernellab-clock-${theme}-${width}.png`),
         fullPage: true,
       });
       await inspection

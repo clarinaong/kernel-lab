@@ -190,7 +190,11 @@ for (const theme of ['light', 'dark']) {
           cpuExampleConfigurations[example.id].algorithm.type,
         );
         await page.screenshot({
-          path: `/private/tmp/kernellab-example-${example.id}-${theme}-${width}.png`,
+          path: test
+            .info()
+            .outputPath(
+              `kernellab-example-${example.id}-${theme}-${width}.png`,
+            ),
           fullPage: true,
         });
         await page.getByRole('button', { name: 'Run simulation' }).click();

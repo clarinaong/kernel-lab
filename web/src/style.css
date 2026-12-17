@@ -1449,7 +1449,7 @@ html[data-input-method='pointer'] select:focus-visible {
   gap: 0;
   min-width: 3.5rem;
   min-height: 4.25rem;
-  padding: 0.25rem 0.5rem;
+  padding: 0.25rem;
   white-space: nowrap;
   overflow-wrap: normal;
   line-height: 1.3;
@@ -1459,6 +1459,7 @@ html[data-input-method='pointer'] select:focus-visible {
   font-weight: 700;
 }
 .memory-learning .memory-reference-index {
+  font-family: var(--font-sans);
   font-size: 0.6875rem;
 }
 .memory-learning .memory-reference[aria-pressed='true'] {
