@@ -1,10 +1,59 @@
 import { expect, test } from '@playwright/test';
 
 for (const theme of ['light', 'dark']) {
+  test(`reference strip stays bounded with fallback fonts ${theme}`, async ({
+    page,
+  }) => {
+    await page.route('**/*.woff2', (route) => route.abort());
+    // Include the space that classic scrollbars take from a 1336px viewport.
+    await page.setViewportSize({ width: 1306, height: 768 });
+    await page.goto('./#/memory');
+    await page.getByLabel('Theme', { exact: true }).selectOption(theme);
+    await page.getByLabel('Reference string').fill('1,2,3,1,4,2,5,1,2');
+    await page
+      .getByRole('button', { name: 'Run simulation', exact: true })
+      .click();
+    const lastReference = page.getByRole('button', {
+      name: 'Reference 8, page 2: Fault',
+      exact: true,
+    });
+    await lastReference.focus();
+    await page.keyboard.press('Enter');
+    await expect(lastReference).toHaveAttribute('aria-pressed', 'true');
+    const strip = page.getByRole('list', {
+      name: 'Reference strip',
+      exact: true,
+    });
+    expect(
+      await strip.evaluate((element) => {
+        const button = element.querySelector('[aria-pressed="true"]')!;
+        const bounds = button.getBoundingClientRect();
+        const viewport = element.getBoundingClientRect();
+        return bounds.left >= viewport.left && bounds.right <= viewport.right;
+      }),
+    ).toBe(true);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      window.scrollTo(0, 0);
+    });
+    const frames = await page
+      .getByRole('list', { name: 'Inspected frames', exact: true })
+      .boundingBox();
+    expect(frames!.y + frames!.height).toBeLessThan(768);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  });
+}
+
+for (const theme of ['light', 'dark']) {
   for (const [width, height, enlarged] of [
     [1366, 768, false],
     // Reserve 30px for classic scrollbars; macOS overlay scrollbars hide this wrap.
     [1336, 768, false],
+    [1306, 768, false],
     [1440, 900, false],
     [375, 812, false],
     [1366, 768, true],
@@ -70,7 +119,7 @@ for (const theme of ['light', 'dark']) {
 }
 
 for (const theme of ['light', 'dark']) {
-  for (const width of [1366, 1336, 375]) {
+  for (const width of [1366, 1336, 1306, 375]) {
     for (const policy of ['fifo', 'lru', 'optimal', 'clock']) {
       test(`frames fit for ${policy} ${theme} ${width}`, async ({ page }) => {
         await page.setViewportSize({ width, height: 768 });

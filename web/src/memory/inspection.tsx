@@ -262,6 +262,12 @@ function Inspection({
                     className={`memory-reference memory-reference-${reference.outcome}`}
                     aria-label={`Reference ${count(reference.referenceIndex)}, page ${count(reference.page)}: ${reference.outcome === 'hit' ? 'Hit' : 'Fault'}`}
                     aria-pressed={selected === reference.referenceIndex}
+                    onFocus={(event) =>
+                      event.currentTarget.scrollIntoView({
+                        block: 'nearest',
+                        inline: 'nearest',
+                      })
+                    }
                     onClick={() => onSelect(reference.referenceIndex)}
                   >
                     <span className="memory-reference-index">
