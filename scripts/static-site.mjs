@@ -118,7 +118,7 @@ function inventory(directory, prefix = '') {
 const assets = inventory(output).sort();
 for (const file of assets) {
   assert(
-    /^(?:index\.html|theme\.js|\.vite\/manifest\.json|font-licenses\/[^/]+\.txt|assets\/[^/]+\.(?:js|css|wasm|woff2))$/.test(
+    /^(?:index\.html|favicon\.svg|theme\.js|\.vite\/manifest\.json|font-licenses\/[^/]+\.txt|assets\/[^/]+\.(?:js|css|wasm|woff2))$/.test(
       file,
     ),
     `Unexpected production file: ${file}`,
@@ -148,6 +148,7 @@ console.log(`Production inventory (${output}):\n${assets.join('\n')}`);
 
 const mime = {
   '.html': 'text/html; charset=utf-8',
+  '.svg': 'image/svg+xml',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json',

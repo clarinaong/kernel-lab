@@ -5,6 +5,8 @@ anyone exploring how CPU scheduling and page replacement decisions affect a
 workload. Configure a small example, inspect each decision, or compare policies
 against the same generated input. Simulations run locally in your browser.
 
+[Live demo](https://kernel-lab-playground.vercel.app/)
+
 ## Explore the lab
 
 **CPU Scheduling** supports FCFS, SJF, SRTF, Round Robin, and Multilevel Feedback
