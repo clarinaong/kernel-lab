@@ -107,6 +107,34 @@ the same prefix with correct JavaScript and WASM MIME types. Routes use URL hash
 so application navigation does not require an HTML fallback. Rebuild with the
 root command when returning to root hosting.
 
+## Deploy on Vercel
+
+Import the repository as one **Vite** application with root directory **`.`**,
+not as multiple Services for `engine/typegen` and `web`. Select **Node.js 24.x**
+in Build and Deployment settings. Vercel manages Node minor and patch updates;
+the local/CI pin remains 24.23.0. The build logs the actual Node version.
+
+The root `vercel.json` supplies these settings:
+
+| Setting          | Value                                   |
+| ---------------- | --------------------------------------- |
+| Framework preset | Vite                                    |
+| Install command  | `node scripts/vercel-build.mjs install` |
+| Build command    | `node scripts/vercel-build.mjs build`   |
+| Output directory | `web/dist`                              |
+
+The install step uses the pinned npm release and `npm ci` with development
+dependencies. The build step provisions rustup if missing, installs the toolchain
+and WASM target from `rust-toolchain.toml`, and explicitly installs the pinned
+wasm-pack binary even when npm skipped its postinstall. The existing web prebuild
+then generates WASM before TypeScript and Vite build with base `/`. wasm-pack
+manages the wasm-bindgen CLI matching `Cargo.lock`; no separate CLI is needed.
+
+No application environment variables, backend services, or catch-all rewrites
+are required. Only `web/dist/` is published. Root directory and Node major are
+dashboard selections. Commit and push the configuration before deploying from
+the connected Git repository.
+
 ## Verify and benchmark
 
 ```sh
