@@ -1510,7 +1510,7 @@ html[data-input-method='pointer'] select:focus-visible {
   padding: 0.25rem;
 }
 .memory-learning .memory-frames {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 12rem));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
 }
 .memory-learning .memory-reference .text-label {
   font-family: var(--font-sans);
