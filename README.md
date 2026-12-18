@@ -155,10 +155,9 @@ command.
   unavailable. Export important results. Unsaved lab state resets on navigation.
 - Generation allows up to **10,000 processes** or **100,000 page references**;
   these are allocation caps. Browser runs also have work and retained-output
-  budgets. Local benchmark runs have exercised these sizes with mixed outcomes:
-  some policies complete while others reach a limit. Other sizes, settings,
-  browsers, and devices have no established performance guarantee. CPU trace
-  visualization and inspection have a separate 1,000-entry display limit.
+  budgets, so workloads within these caps can still reach an execution limit.
+  Completion depends on the workload, policy, and device. CPU trace visualization
+  and inspection have a separate 1,000-entry display limit.
 
 See [the architecture](docs/ARCHITECTURE.md) for engine boundaries, reproducibility,
 execution limits, persistence, and the distinction between simulated and actual
