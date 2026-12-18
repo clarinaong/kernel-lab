@@ -3,6 +3,8 @@ import { expect, test } from '@playwright/test';
 for (const theme of ['light', 'dark']) {
   for (const [width, height, enlarged] of [
     [1366, 768, false],
+    // Reserve 30px for classic scrollbars; macOS overlay scrollbars hide this wrap.
+    [1336, 768, false],
     [1440, 900, false],
     [375, 812, false],
     [1366, 768, true],
@@ -68,7 +70,7 @@ for (const theme of ['light', 'dark']) {
 }
 
 for (const theme of ['light', 'dark']) {
-  for (const width of [1366, 375]) {
+  for (const width of [1366, 1336, 375]) {
     for (const policy of ['fifo', 'lru', 'optimal', 'clock']) {
       test(`frames fit for ${policy} ${theme} ${width}`, async ({ page }) => {
         await page.setViewportSize({ width, height: 768 });
@@ -94,8 +96,7 @@ for (const theme of ['light', 'dark']) {
           window.scrollTo(0, 0);
         });
         const bounds = await frames.boundingBox();
-        if (width === 1366)
-          expect(bounds!.y + bounds!.height).toBeLessThan(768);
+        if (width > 1000) expect(bounds!.y + bounds!.height).toBeLessThan(768);
         expect(
           await page.evaluate(
             () => document.documentElement.scrollWidth <= innerWidth,
