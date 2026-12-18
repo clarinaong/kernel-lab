@@ -1526,3 +1526,18 @@ html[data-input-method='pointer'] select:focus-visible {
     margin-top: 0.75rem;
   }
 }
+
+/* Keep the Clock hand beside the heading when space permits. */
+.memory-frame-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+}
+
+.memory-frame-page {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
+}

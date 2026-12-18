@@ -322,25 +322,27 @@ function Inspection({
         )}
       </div>
       <div className="space-y-3">
-        <h3 className="font-semibold">Inspected frames</h3>
-        {hand !== undefined && (
-          <div className="space-y-2">
-            <p>Current hand: frame {count(hand)}.</p>
-            {(hand < frameRange.start || hand >= frameRange.end) && (
-              <Button
-                appearance="secondary"
-                onClick={() =>
-                  setNavigation({
-                    ...pages,
-                    frames: Math.floor(hand / frameWindowSize),
-                  })
-                }
-              >
-                Show hand
-              </Button>
-            )}
-          </div>
-        )}
+        <div className="memory-frame-heading">
+          <h3 className="font-semibold">Inspected frames</h3>
+          {hand !== undefined && (
+            <div className="space-y-2">
+              <p>Current hand: frame {count(hand)}.</p>
+              {(hand < frameRange.start || hand >= frameRange.end) && (
+                <Button
+                  appearance="secondary"
+                  onClick={() =>
+                    setNavigation({
+                      ...pages,
+                      frames: Math.floor(hand / frameWindowSize),
+                    })
+                  }
+                >
+                  Show hand
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
         <PageWindow
           subject="frame"
           run={run}
@@ -364,15 +366,17 @@ function Inspection({
                   <p className="text-label text-secondary">
                     Frame {count(index)}
                   </p>
-                  <p className="font-semibold">
-                    {page === undefined ? 'Empty' : `Page ${count(page)}`}
-                  </p>
-                  {projection.clock && page !== undefined && (
-                    <p className="text-label">
-                      Reference bit:{' '}
-                      {projection.clock.referenceBits.get(index) ? '1' : '0'}
+                  <div className="memory-frame-page">
+                    <p className="font-semibold">
+                      {page === undefined ? 'Empty' : `Page ${count(page)}`}
                     </p>
-                  )}
+                    {projection.clock && page !== undefined && (
+                      <p className="text-label">
+                        Reference bit:{' '}
+                        {projection.clock.referenceBits.get(index) ? '1' : '0'}
+                      </p>
+                    )}
+                  </div>
                   {projection.clock?.hand === index && (
                     <p className="text-label font-semibold">Current hand</p>
                   )}

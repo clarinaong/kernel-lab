@@ -47,6 +47,10 @@ for (const theme of ['light', 'dark']) {
         ),
       ).toBe(true);
       if (width > 1000 && !enlarged) {
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          window.scrollTo(0, 0);
+        });
         const bounds = await page
           .getByRole('list', { name: 'Inspected frames', exact: true })
           .boundingBox();
@@ -63,25 +67,55 @@ for (const theme of ['light', 'dark']) {
   }
 }
 
-for (const policy of ['fifo', 'lru', 'optimal', 'clock']) {
-  test(`laptop frames fit for ${policy}`, async ({ page }) => {
-    await page.setViewportSize({ width: 1366, height: 768 });
-    await page.goto('./#/memory');
-    await page.getByLabel('Replacement algorithm').selectOption(policy);
-    await page.getByLabel('Reference string').fill('1,2,3,1,4,2,5,1,2');
-    await page
-      .getByRole('button', { name: 'Run simulation', exact: true })
-      .click();
-    await page
-      .getByRole('button', { name: 'Reference 4, page 4: Fault', exact: true })
-      .click();
-    const frames = page.getByRole('list', {
-      name: 'Inspected frames',
-      exact: true,
-    });
-    const bounds = await frames.boundingBox();
-    expect(bounds!.y + bounds!.height).toBeLessThan(768);
-  });
+for (const theme of ['light', 'dark']) {
+  for (const width of [1366, 375]) {
+    for (const policy of ['fifo', 'lru', 'optimal', 'clock']) {
+      test(`frames fit for ${policy} ${theme} ${width}`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 768 });
+        await page.goto('./#/memory');
+        await page.getByLabel('Theme', { exact: true }).selectOption(theme);
+        await page.getByLabel('Replacement algorithm').selectOption(policy);
+        await page.getByLabel('Reference string').fill('1,2,3,1,4,2,5,1,2');
+        await page
+          .getByRole('button', { name: 'Run simulation', exact: true })
+          .click();
+        await page
+          .getByRole('button', {
+            name: 'Reference 4, page 4: Fault',
+            exact: true,
+          })
+          .click();
+        const frames = page.getByRole('list', {
+          name: 'Inspected frames',
+          exact: true,
+        });
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          window.scrollTo(0, 0);
+        });
+        const bounds = await frames.boundingBox();
+        if (width === 1366)
+          expect(bounds!.y + bounds!.height).toBeLessThan(768);
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        ).toBe(true);
+        if (policy === 'clock') {
+          await expect(frames.getByText(/Reference bit:/)).toHaveCount(3);
+          await expect(
+            frames.getByText('Current hand', { exact: true }),
+          ).toBeVisible();
+          const scan = page.getByText('Clock scan details', { exact: true });
+          await scan.focus();
+          await page.keyboard.press('Enter');
+          await expect(
+            page.getByRole('list', { name: 'Clock bit-clearing sequence' }),
+          ).toBeVisible();
+        }
+      });
+    }
+  }
 }
 
 for (const width of [1366, 375]) {
