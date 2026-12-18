@@ -254,6 +254,28 @@ for (const theme of ['light', 'dark']) {
       await expect(
         page.getByRole('button', { name: 'Next frame page', exact: true }),
       ).toBeDisabled();
+      await page.getByLabel('Frame page', { exact: true }).fill('2');
+      await page
+        .getByRole('button', { name: 'Go to frame page', exact: true })
+        .click();
+      const previous = page.getByRole('button', {
+        name: 'Previous frame page',
+        exact: true,
+      });
+      await previous.focus();
+      await expect(previous).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(previous).toBeDisabled();
+      await expect(inspectedFrames.getByRole('listitem')).toHaveCount(12);
+      await expect(inspectedFrames.getByRole('listitem').first()).toContainText(
+        'Frame 0',
+      );
+      await expect(inspectedFrames.getByRole('listitem').last()).toContainText(
+        'Frame 11',
+      );
+      await expect(
+        page.getByRole('button', { name: 'Next frame page', exact: true }),
+      ).toBeEnabled();
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
